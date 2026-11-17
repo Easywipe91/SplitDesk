@@ -4,7 +4,9 @@ Teilt einen Ultrawide-Monitor per Software in zwei Hälften – über **ein** Ka
 
 - **Maximieren** füllt nur die Hälfte, auf der das Fenster liegt (nochmal maximieren = zurück)
 - **Spiele** laufen randlos auf der linken Hälfte, die Taskleiste liegt dabei *hinter* dem Spiel
-- Standard: **Original-Windows-Taskleiste**. Optional eigene Taskleiste nur auf einer Hälfte (Tray-Menü)
+- Standard: **Original-Windows-Taskleiste**. Optional eigene **Taskleiste im Windows-11-Stil** nur auf einer Hälfte (Einstellungen):
+  durchsichtig mit Acrylic-Unschärfe, angeheftete Apps (aus Windows + eigene, auch Store-Apps; Rechtsklick → Anheften/Lösen),
+  Gruppierung pro Programm, Live-Vorschaubilder beim Drüberfahren, echte Tray-Symbole hinter dem Pfeil, Uhr
 - Optional: Maus im Spiel auf dessen Hälfte festhalten (Tray-Menü, Standard aus)
 
 ## Bauen
@@ -65,3 +67,7 @@ Falls SplitDesk abstürzt und die Taskleiste weg bleibt: `Win+R` → `SplitDesk.
 - Spiele im **exklusiven** Vollbild belegen immer den ganzen Monitor – im Spiel randlos/Fenster wählen.
 - Manche Spiele bieten HDR nur im exklusiven Vollbild an; das kann kein externes Tool ändern.
 - Windows-eigenes Snap (Win+←/→) kennt die Taskleiste nicht – lieber Strg+Alt+Pfeile nutzen.
+
+## Danksagung
+
+Die Tray-Symbole der eigenen Taskleiste nutzen [ManagedShell](https://github.com/cairoshell/ManagedShell) (Cairo Shell), lizenziert unter Apache-2.0.
