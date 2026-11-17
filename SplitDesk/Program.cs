@@ -12,8 +12,16 @@ internal static class Program
             return;
         }
 
+        bool background = args.Any(a => a.Equals("--background", StringComparison.OrdinalIgnoreCase));
+
         using var mutex = new Mutex(true, "SplitDesk_SingleInstance", out bool isNew);
-        if (!isNew) return;
+        using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "SplitDesk_ShowSettings");
+        if (!isNew)
+        {
+            // Läuft schon: dort die Einstellungen öffnen
+            if (!background) showSignal.Set();
+            return;
+        }
 
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
@@ -32,7 +40,7 @@ internal static class Program
 
         try
         {
-            app = new TrayApp();
+            app = new TrayApp(showSettings: !background, showSignal);
             Application.Run(app);
         }
         finally

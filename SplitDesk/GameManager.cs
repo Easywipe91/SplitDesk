@@ -19,6 +19,9 @@ internal sealed class GameManager : IDisposable
     /// <summary>Per Hotkey abschaltbar, falls die Maus mal raus muss.</summary>
     public bool ClipEnabled { get; set; } = true;
 
+    /// <summary>Exe des Spiels im Vordergrund, sonst null.</summary>
+    public string? CurrentGameExe { get; private set; }
+
     public event Action<bool, IntPtr>? GameForegroundChanged;
     public event Action<IntPtr>? ForegroundChanged;
 
@@ -121,6 +124,7 @@ internal sealed class GameManager : IDisposable
     {
         var fg = Native.GetForegroundWindow();
         bool gameFg = IsGameWindow(fg);
+        CurrentGameExe = gameFg ? Win.ExeName(fg) : null;
 
         if (gameFg != _gameForeground)
         {

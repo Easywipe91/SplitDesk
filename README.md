@@ -23,7 +23,7 @@ Ergebnis: `out\SplitDesk.exe` (braucht die .NET 8 Desktop Runtime).
 
 1. Monitor auf **ein Kabel** und normalen Modus (kein PBP) zurückstellen, 5120×1440.
 2. Windows: *Einstellungen → System → Anzeige → Grafik → Standardgrafikeinstellungen* → **„Optimierungen für Spiele im Fenstermodus“** an (wichtig für HDR/VRR im randlosen Modus).
-3. `SplitDesk.exe` starten (Tray-Symbol mit zwei Rechtecken). Autostart über das Tray-Menü.
+3. `SplitDesk.exe` starten – das Einstellungsfenster öffnet sich. Dort Autostart („im Hintergrund“), Aufteilung, Taskleiste und gespeicherte Spiele einstellen. Später: Doppelklick aufs Tray-Symbol (zwei Rechtecke) oder die .exe einfach nochmal starten.
 4. Spiel starten, im Spiel **Fenstermodus/Randlos mit 2560×1440** wählen, dann **Strg+Alt+G** drücken → Spiel wird dauerhaft gemerkt.
 
 ## Hotkeys

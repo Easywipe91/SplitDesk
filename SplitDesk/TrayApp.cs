@@ -8,8 +8,6 @@ internal sealed class TrayApp : ApplicationContext
 {
     private enum Hk { DockLeft = 1, DockRight, Toggle, Restore, ToggleGame, ToggleClip }
 
-    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-
     private AppConfig _cfg;
     private Layout _layout;
     private readonly SplitTaskbar _bar;
@@ -17,12 +15,13 @@ internal sealed class TrayApp : ApplicationContext
     private readonly GameManager _games;
     private readonly ZoneManager _zones;
     private readonly NotifyIcon _tray;
-    private readonly ToolStripMenuItem _autostartItem;
+    private SettingsForm? _settings;
+    private readonly RegisteredWaitHandle? _showWait;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly List<int> _registeredHotkeys = new();
     private bool _cleanedUp;
 
-    public TrayApp()
+    public TrayApp(bool showSettings, EventWaitHandle? showSignal)
     {
         _cfg = AppConfig.Load();
 
@@ -42,16 +41,16 @@ internal sealed class TrayApp : ApplicationContext
 
         ApplyTaskbarMode();
 
-        _autostartItem = new ToolStripMenuItem("Mit Windows starten") { Checked = IsAutostart() };
-        _autostartItem.Click += (_, _) => ToggleAutostart();
+        Autostart.Repair();
 
         _tray = new NotifyIcon
         {
-            Icon = MakeIcon(),
+            Icon = AppIcon.Get(),
             Text = "SplitDesk",
             Visible = true,
             ContextMenuStrip = BuildMenu(),
         };
+        _tray.DoubleClick += (_, _) => ShowSettings();
 
         RegisterHotkeys();
         _zones.DockExistingMaximized();
@@ -62,6 +61,73 @@ internal sealed class TrayApp : ApplicationContext
 
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.SessionEnding += OnSessionEnding;
+
+        // Zweiter Programmstart öffnet die Einstellungen dieser Instanz
+        if (showSignal != null)
+            _showWait = ThreadPool.RegisterWaitForSingleObject(showSignal,
+                (_, _) => { try { _bar.BeginInvoke(new Action(ShowSettings)); } catch { } },
+                null, -1, false);
+
+        if (showSettings) ShowSettings();
+    }
+
+    // ---------------- Einstellungsfenster ----------------
+
+    private void ShowSettings()
+    {
+        if (_settings == null)
+        {
+            _settings = new SettingsForm(() => _cfg, RunningExes);
+            _settings.SettingsChanged += OnSettingsChanged;
+        }
+
+        if (!_settings.Visible)
+        {
+            _settings.LoadFromConfig();
+            UpdateStatus();
+            _settings.Show();
+            // Mittig auf der Hälfte, auf der die Maus gerade ist
+            var zone = _layout.WorkFor(Cursor.Position);
+            _settings.Location = new Point(
+                zone.Left + Math.Max(0, (zone.Width - _settings.Width) / 2),
+                zone.Top + Math.Max(0, (zone.Height - _settings.Height) / 2));
+        }
+
+        if (_settings.WindowState == FormWindowState.Minimized) _settings.WindowState = FormWindowState.Normal;
+        _settings.Activate();
+    }
+
+    private void OnSettingsChanged()
+    {
+        _cfg.Save();
+        ApplyNewLayout();
+        if (!_cfg.ClipCursorInGames) _games.ReleaseCursor();
+        _games.Tick();
+        UpdateStatus();
+    }
+
+    private void UpdateStatus()
+    {
+        if (_settings is not { Visible: true }) return;
+        var bar = _cfg.HideWindowsTaskbar ? "eigene Taskleiste" : "Windows-Taskleiste";
+        var game = _games.CurrentGameExe is { } g ? $"Spiel aktiv: {g}" : "kein Spiel im Vordergrund";
+        _settings.SetStatus($"Läuft  →  {bar}, {game}");
+    }
+
+    /// <summary>Exe-Namen aller offenen Programmfenster (für "Laufendes Programm").</summary>
+    private static IEnumerable<string> RunningExes()
+    {
+        var set = new HashSet<string>();
+        Native.EnumWindows((h, _) =>
+        {
+            if (Win.IsAppWindow(h))
+            {
+                var exe = Win.ExeName(h);
+                if (exe.Length > 0 && exe != "explorer.exe" && exe != "applicationframehost.exe") set.Add(exe);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return set;
     }
 
     private Layout ComputeLayout()
@@ -85,6 +151,7 @@ internal sealed class TrayApp : ApplicationContext
             }
             _zones.Prune();
             Win.PruneCache();
+            UpdateStatus();
         }
         catch (Exception ex)
         {
@@ -187,6 +254,7 @@ internal sealed class TrayApp : ApplicationContext
         }
         _cfg.Save();
         _games.Tick();
+        _settings?.ReloadGames();
     }
 
     // ---------------- Tray-Menü ----------------
@@ -194,44 +262,14 @@ internal sealed class TrayApp : ApplicationContext
     private ContextMenuStrip BuildMenu()
     {
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Konfiguration öffnen", null, (_, _) => OpenConfig());
-        menu.Items.Add("Konfiguration neu laden", null, (_, _) =>
-        {
-            _cfg = AppConfig.Load();
-            ApplyNewLayout();
-            Balloon("SplitDesk", "Konfiguration neu geladen");
-        });
-        var ownBar = new ToolStripMenuItem("Eigene Taskleiste (Windows-Taskleiste ausblenden)") { Checked = _cfg.HideWindowsTaskbar };
-        ownBar.Click += (_, _) =>
-        {
-            _cfg.HideWindowsTaskbar = !_cfg.HideWindowsTaskbar;
-            ownBar.Checked = _cfg.HideWindowsTaskbar;
-            _cfg.Save();
-            ApplyNewLayout();
-        };
-        menu.Items.Add(ownBar);
-
-        var clip = new ToolStripMenuItem("Maus im Spiel festhalten") { Checked = _cfg.ClipCursorInGames };
-        clip.Click += (_, _) =>
-        {
-            _cfg.ClipCursorInGames = !_cfg.ClipCursorInGames;
-            clip.Checked = _cfg.ClipCursorInGames;
-            _cfg.Save();
-            if (!_cfg.ClipCursorInGames) _games.ReleaseCursor();
-        };
-        menu.Items.Add(clip);
-        menu.Items.Add(_autostartItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Hotkeys anzeigen", null, (_, _) => MessageBox.Show(
-            "Strg+Alt+←  Fenster auf linke Hälfte\n" +
-            "Strg+Alt+→  Fenster auf rechte Hälfte\n" +
-            "Strg+Alt+↑  Auf Hälfte maximieren / zurück\n" +
-            "Strg+Alt+↓  Ursprüngliche Größe\n" +
-            "Strg+Alt+G  Aktives Programm als Spiel an/aus\n" +
-            "Strg+Alt+C  Maus im Spiel festhalten an/aus",
-            "SplitDesk Hotkeys"));
+        var settings = new ToolStripMenuItem("Einstellungen …", null, (_, _) => ShowSettings());
+        settings.Font = new Font(settings.Font, FontStyle.Bold);
+        menu.Items.Add(settings);
+        menu.Items.Add("Konfigurationsdatei öffnen", null, (_, _) => OpenConfig());
+        menu.Items.Add("Windows-Taskleiste kurz zeigen", null, (_, _) => _hider.SetTemporarilyShown(true));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Beenden", null, (_, _) => ExitThread());
+        menu.Opening += (_, _) => menu.Items[2].Visible = _cfg.HideWindowsTaskbar;
         return menu;
     }
 
@@ -241,39 +279,10 @@ internal sealed class TrayApp : ApplicationContext
         catch { Process.Start(new ProcessStartInfo("notepad.exe", $"\"{AppConfig.FilePath}\"")); }
     }
 
-    private static bool IsAutostart()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-        return key?.GetValue("SplitDesk") != null;
-    }
-
-    private void ToggleAutostart()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
-        if (key == null) return;
-        if (IsAutostart()) key.DeleteValue("SplitDesk", false);
-        else key.SetValue("SplitDesk", $"\"{Environment.ProcessPath}\"");
-        _autostartItem.Checked = IsAutostart();
-    }
-
     private void Balloon(string title, string text)
     {
         if (_tray == null) return;
         _tray.ShowBalloonTip(2500, title, text, ToolTipIcon.Info);
-    }
-
-    private static Icon MakeIcon()
-    {
-        using var bmp = new Bitmap(32, 32);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.Clear(Color.Transparent);
-            using var left = new SolidBrush(Color.FromArgb(76, 160, 255));
-            using var right = new SolidBrush(Color.FromArgb(150, 150, 160));
-            g.FillRectangle(left, 1, 7, 14, 18);
-            g.FillRectangle(right, 17, 7, 14, 18);
-        }
-        return Icon.FromHandle(bmp.GetHicon());
     }
 
     // ---------------- Aufräumen ----------------
@@ -284,6 +293,7 @@ internal sealed class TrayApp : ApplicationContext
         if (_cleanedUp) return;
         _cleanedUp = true;
         try { _timer?.Stop(); } catch { }
+        try { _showWait?.Unregister(null); } catch { }
         try { _games?.Dispose(); } catch { }
         try { _zones?.Dispose(); } catch { }
         try { _hider.Restore(); } catch { }
@@ -300,6 +310,11 @@ internal sealed class TrayApp : ApplicationContext
         Cleanup();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         SystemEvents.SessionEnding -= OnSessionEnding;
+        if (_settings != null)
+        {
+            _settings.AllowClose = true;
+            _settings.Close();
+        }
         _bar.AllowClose = true;
         _bar.Close();
         _tray.Dispose();
