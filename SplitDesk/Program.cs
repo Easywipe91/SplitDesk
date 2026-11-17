@@ -32,16 +32,29 @@ internal static class Program
 
         Application.ThreadException += (_, e) =>
         {
+            Log.Write("Fehler (UI): " + e.Exception);
             app?.Cleanup();
             MessageBox.Show(e.Exception.ToString(), "SplitDesk – Fehler", MessageBoxButtons.OK, MessageBoxIcon.Error);
             Application.Exit();
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => app?.Cleanup();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            Log.Write("Absturz: " + e.ExceptionObject);
+            app?.Cleanup();
+        };
 
         try
         {
+            Log.Write($"Start v{Application.ProductVersion}");
             app = new TrayApp(showSettings: !background, showSignal);
             Application.Run(app);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Fehler beim Start: " + ex);
+            MessageBox.Show("SplitDesk konnte nicht starten:\n\n" + ex.Message +
+                            "\n\nDetails stehen in %APPDATA%\\SplitDesk\\log.txt", "SplitDesk",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {

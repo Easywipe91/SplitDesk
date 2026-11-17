@@ -221,6 +221,12 @@ internal sealed class SplitTaskbar : Form
 
     public void RefreshWindows()
     {
+        try { RefreshWindowsCore(); }
+        catch (Exception ex) { Log.Write("RefreshWindows: " + ex); }
+    }
+
+    private void RefreshWindowsCore()
+    {
         if ((DateTime.UtcNow - _pinsLoaded).TotalSeconds > 20) ReloadPins();
 
         var wins = new List<IntPtr>();
@@ -345,6 +351,7 @@ internal sealed class SplitTaskbar : Form
         if (g.Pin?.Target is { Length: > 0 } t) sources.Add(t);
         if (g.ExePath != null) sources.Add(g.ExePath);
 
+        Log.Write($"Icon: {g.Name} → {string.Join(" | ", sources)}");
         foreach (var src in sources.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             g.Icon = WinShell.ShellIcon(src, size);

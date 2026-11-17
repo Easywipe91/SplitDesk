@@ -72,6 +72,7 @@ internal static class WinShell
     /// <summary>Icon einer Datei/Verknüpfung über SHGetFileInfo (32 px, ohne Verknüpfungspfeil).</summary>
     public static Bitmap? FileIcon(string path, int size)
     {
+        Log.Write("FileIcon: " + path);
         try
         {
             if (!File.Exists(path)) return null;
