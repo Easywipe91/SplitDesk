@@ -72,7 +72,6 @@ internal static class WinShell
     /// <summary>Icon einer Datei/Verknüpfung über SHGetFileInfo (32 px, ohne Verknüpfungspfeil).</summary>
     public static Bitmap? FileIcon(string path, int size)
     {
-        Log.Write("FileIcon: " + path);
         try
         {
             if (!File.Exists(path)) return null;
@@ -118,7 +117,7 @@ internal static class WinShell
         return scaled;
     }
 
-    /// <summary>HBITMAP mit Alphakanal in eine Bitmap umwandeln.</summary>
+    /// <summary>HBITMAP mit Alphakanal in eine Bitmap umwandeln (zeilenweise, auch bei "verkehrt herum" gespeicherten Bildern).</summary>
     private static Bitmap FromHBitmap(IntPtr hbm, int size)
     {
         using var bmp = Image.FromHbitmap(hbm);
@@ -129,30 +128,39 @@ internal static class WinShell
         }
         else
         {
-            var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
-            var data = bmp.LockBits(rect, ImageLockMode.ReadOnly, bmp.PixelFormat);
+            int w = bmp.Width, h = bmp.Height;
+            var rect = new Rectangle(0, 0, w, h);
+            var src = bmp.LockBits(rect, ImageLockMode.ReadOnly, bmp.PixelFormat);
+            var copy = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+            var dst = copy.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            bool hasAlpha = false;
             try
             {
-                // Hat das Bild überhaupt Alpha? Sonst wäre es komplett durchsichtig.
-                var bytes = new byte[data.Stride * data.Height];
-                Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
-                bool hasAlpha = false;
-                for (int i = 3; i < bytes.Length; i += 4)
-                    if (bytes[i] != 0) { hasAlpha = true; break; }
-
-                if (hasAlpha)
+                var row = new byte[w * 4];
+                for (int y = 0; y < h; y++)
                 {
-                    using var wrapped = new Bitmap(data.Width, data.Height, data.Stride, PixelFormat.Format32bppPArgb, data.Scan0);
-                    result = new Bitmap(wrapped);
-                }
-                else
-                {
-                    result = new Bitmap(bmp);
+                    Marshal.Copy(IntPtr.Add(src.Scan0, y * src.Stride), row, 0, row.Length);
+                    if (!hasAlpha)
+                        for (int i = 3; i < row.Length; i += 4)
+                            if (row[i] != 0) { hasAlpha = true; break; }
+                    Marshal.Copy(row, 0, IntPtr.Add(dst.Scan0, y * dst.Stride), row.Length);
                 }
             }
             finally
             {
-                bmp.UnlockBits(data);
+                copy.UnlockBits(dst);
+                bmp.UnlockBits(src);
+            }
+
+            if (hasAlpha)
+            {
+                result = new Bitmap(copy); // in normales ARGB umwandeln
+                copy.Dispose();
+            }
+            else
+            {
+                copy.Dispose();
+                result = new Bitmap(bmp); // Bild ohne Alpha: sonst wäre es unsichtbar
             }
         }
 

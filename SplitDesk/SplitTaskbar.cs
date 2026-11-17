@@ -351,7 +351,6 @@ internal sealed class SplitTaskbar : Form
         if (g.Pin?.Target is { Length: > 0 } t) sources.Add(t);
         if (g.ExePath != null) sources.Add(g.ExePath);
 
-        Log.Write($"Icon: {g.Name} → {string.Join(" | ", sources)}");
         foreach (var src in sources.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             g.Icon = WinShell.ShellIcon(src, size);
