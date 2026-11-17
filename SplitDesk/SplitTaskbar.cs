@@ -669,32 +669,55 @@ internal sealed class SplitTaskbar : Form
     {
         var anchor = RectangleToScreen(_start);
         var clamp = Bounds;
-        int barTop = Top, ticks = 0, stable = 0;
+        int barTop = Top, ticks = 0;
+        bool seen = false, logged = false;
+        var before = new HashSet<IntPtr>();
+        Native.EnumWindows((h, _) => { if (Native.IsWindowVisible(h)) before.Add(h); return true; }, IntPtr.Zero);
+
         var timer = new System.Windows.Forms.Timer { Interval = 15 };
         timer.Tick += (_, _) =>
         {
-            if (++ticks > 60 || stable > 8)
-            {
-                timer.Stop();
-                timer.Dispose();
-                return;
-            }
-            var menus = new List<IntPtr>();
+            ticks++;
+            IntPtr main = IntPtr.Zero;
+            var fresh = new List<IntPtr>();
             Native.EnumWindows((h, _) =>
             {
-                if (Native.IsWindowVisible(h) && Win.ClassName(h).Contains("CMenuContainer", StringComparison.OrdinalIgnoreCase))
-                    menus.Add(h);
+                if (!Native.IsWindowVisible(h)) return true;
+                if (!before.Contains(h) && !Win.IsOwnProcess(h)) fresh.Add(h);
+                var cls = Win.ClassName(h);
+                bool isMenu = cls.Contains("MenuContainer", StringComparison.OrdinalIgnoreCase)
+                              || cls.Contains("StartMenu", StringComparison.OrdinalIgnoreCase)
+                              && !cls.Contains("Experience", StringComparison.OrdinalIgnoreCase);
+                // Hauptmenü = kein Besitzer (Untermenüs gehören zum Hauptmenü)
+                if (isMenu && main == IntPtr.Zero && Native.GetWindow(h, Native.GW_OWNER) == IntPtr.Zero) main = h;
                 return true;
             }, IntPtr.Zero);
-            if (menus.Count != 1) return; // nur das Hauptmenü, keine Untermenüs anfassen
 
-            var r = Win.Rect(menus[0]);
+            if (!logged && ticks == 40)
+            {
+                logged = true;
+                Log.Write("Startmenü-Suche, neue Fenster: " + (fresh.Count == 0 ? "keine" :
+                    string.Join(" | ", fresh.Select(h => $"{Win.ClassName(h)} \"{Win.Title(h)}\" {Win.ExeName(h)} {Win.Rect(h)}"))));
+            }
+
+            if (main == IntPtr.Zero)
+            {
+                // Menü wieder zu (oder nie gefunden) → aufhören
+                if (seen || ticks > 70) { timer.Stop(); timer.Dispose(); }
+                return;
+            }
+            seen = true;
+
+            var r = Win.Rect(main);
             int x = Math.Max(clamp.Left, Math.Min(anchor.Left, clamp.Right - r.Width));
             int y = barTop - r.Height;
-            if (r.X == x && r.Y == y) { stable++; return; }
-            stable = 0;
-            Native.SetWindowPos(menus[0], IntPtr.Zero, x, y, 0, 0,
-                Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+            if (r.X != x || r.Y != y)
+            {
+                bool ok = Native.SetWindowPos(main, IntPtr.Zero, x, y, 0, 0,
+                    Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+                if (ticks < 80 && !ok) Log.Write($"Startmenü verschieben fehlgeschlagen ({Win.ClassName(main)})");
+            }
+            if (ticks > 2000) { timer.Stop(); timer.Dispose(); } // Sicherheitsgrenze (~30 s)
         };
         timer.Start();
     }
