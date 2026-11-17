@@ -40,6 +40,14 @@ internal sealed class TrayApp : ApplicationContext
         _bar.ExplorerRestarted += () => { if (_cfg.HideWindowsTaskbar) _hider.Activate(_layout.Monitor); };
         _bar.DockRequested += (h, left) => _zones.DockWindow(h, left);
         _bar.PinsChanged += () => _cfg.Save();
+        _bar.SettingsRequested += ShowSettings;
+        _bar.UseWindowsTaskbarRequested += () =>
+        {
+            _cfg.HideWindowsTaskbar = false;
+            _cfg.Save();
+            ApplyNewLayout();
+            _settings?.LoadFromConfig();
+        };
 
         ApplyTaskbarMode();
 

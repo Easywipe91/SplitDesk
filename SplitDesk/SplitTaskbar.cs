@@ -35,7 +35,7 @@ internal sealed class SplitTaskbar : Form
     private readonly TrayHost _tray;
     private readonly ThumbnailPopup _thumbs = new();
     private readonly TrayFlyout _flyout;
-    private readonly ContextMenuStrip _menu = new() { Renderer = new DarkMenuRenderer() };
+    private readonly MenuPopup _menu = new();
     private readonly System.Windows.Forms.Timer _popupTimer = new() { Interval = 60 };
     private readonly uint _taskbarCreatedMsg = Native.RegisterWindowMessage("TaskbarCreated");
     private readonly string _glyphFamily;
@@ -72,6 +72,8 @@ internal sealed class SplitTaskbar : Form
     public event Action? ExplorerRestarted;
     public event Action<IntPtr, bool>? DockRequested;
     public event Action? PinsChanged;
+    public event Action? SettingsRequested;
+    public event Action? UseWindowsTaskbarRequested;
 
     public SplitTaskbar(Func<AppConfig> cfg, TrayHost tray)
     {
@@ -618,6 +620,9 @@ internal sealed class SplitTaskbar : Form
         base.OnMouseUp(e);
         var hit = HitTest(e.Location);
         if (hit.Tray != null) _tray.MouseUp(hit.Tray, e.Button, TrayRect(hit.Tray));
+        else if (hit == _pressed && e.Button == MouseButtons.Right
+                 && hit.Part is Part.None or Part.Clock or Part.System or Part.Chevron or Part.Desktop)
+            ShowBarMenu();
         else if (hit == _pressed && hit.Part != Part.None) OnClick(hit, e.Button);
         _pressed = default;
         Invalidate();
@@ -718,45 +723,91 @@ internal sealed class SplitTaskbar : Form
         catch { /* Start fehlgeschlagen */ }
     }
 
-    private void ShowGroupMenu(Group g)
+    private void ShowMenu(IEnumerable<MenuPopup.Item> items)
     {
         _thumbs.HideNow();
-        _menu.Items.Clear();
+        if (_flyout.Visible) _flyout.Hide();
+        _menu.ShowAt(items, Cursor.Position, Top, Bounds with { Y = Screen.FromControl(this).Bounds.Top,
+            Height = Bottom - Screen.FromControl(this).Bounds.Top }, _s);
+    }
 
-        foreach (var h in g.Windows.Take(12))
+    /// <summary>Rechtsklick auf freie Fläche: wie Windows 11 (Task-Manager, Taskleisteneinstellungen) + SplitDesk.</summary>
+    private void ShowBarMenu()
+    {
+        ShowMenu(new[]
         {
-            var title = Win.Title(h);
-            if (title.Length > 60) title = title[..57] + "…";
-            var hwnd = h;
-            _menu.Items.Add(title, null, (_, _) => Win.Activate(hwnd));
-        }
-        if (g.Windows.Count > 0) _menu.Items.Add(new ToolStripSeparator());
+            new MenuPopup.Item { Text = "Task-Manager", Glyph = "\uE9D9", Click = () => Start("taskmgr.exe") },
+            new MenuPopup.Item { Text = "Taskleisteneinstellungen", Glyph = "\uE713", Click = () => Start("ms-settings:taskbar") },
+            MenuPopup.Item.Sep(),
+            new MenuPopup.Item { Text = "SplitDesk-Einstellungen", Icon = SplitDeskIcon(), Click = () => SettingsRequested?.Invoke() },
+            new MenuPopup.Item { Text = "Windows-Taskleiste verwenden", Glyph = "\uE7C4", Click = () => UseWindowsTaskbarRequested?.Invoke() },
+        });
+    }
 
-        var open = new ToolStripMenuItem(string.IsNullOrWhiteSpace(g.Name) ? "Neu öffnen" : g.Name, null, (_, _) => Launch(g));
-        open.Image = g.Icon;
-        _menu.Items.Add(open);
+    private Bitmap? _splitDeskIcon;
+    private Bitmap SplitDeskIcon()
+    {
+        if (_splitDeskIcon != null) return _splitDeskIcon;
+        using var ico = AppIcon.Get();
+        return _splitDeskIcon = ico.ToBitmap();
+    }
+
+    private static void Start(string target)
+    {
+        try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); } catch { }
+    }
+
+    /// <summary>Rechtsklick auf ein App-Symbol: offene Fenster, App starten, Anheften, Andocken, Schließen.</summary>
+    private void ShowGroupMenu(Group g)
+    {
+        var items = new List<MenuPopup.Item>();
+
+        if (g.Windows.Count > 0)
+        {
+            items.Add(MenuPopup.Item.Head(g.Windows.Count > 1 ? "Geöffnete Fenster" : "Geöffnetes Fenster"));
+            foreach (var h in g.Windows.Take(10))
+            {
+                var hwnd = h;
+                items.Add(new MenuPopup.Item { Text = Win.Title(h), Glyph = "\uE737", Click = () => Win.Activate(hwnd) });
+            }
+            items.Add(MenuPopup.Item.Sep());
+        }
+
+        items.Add(new MenuPopup.Item
+        {
+            Text = string.IsNullOrWhiteSpace(g.Name) ? "Neu öffnen" : g.Name,
+            Icon = g.Icon,
+            Glyph = "\uE737",
+            Bold = false,
+            Click = () => Launch(g),
+        });
 
         if (g.Pin != null)
-            _menu.Items.Add("Von Taskleiste lösen", null, (_, _) => Unpin(g));
+            items.Add(new MenuPopup.Item { Text = "Von Taskleiste lösen", Glyph = "\uE77A", Click = () => Unpin(g) });
         else if (g.ExePath != null || g.Aumid != null)
-            _menu.Items.Add("An Taskleiste anheften", null, (_, _) => PinGroup(g));
+            items.Add(new MenuPopup.Item { Text = "An Taskleiste anheften", Glyph = "\uE718", Click = () => PinGroup(g) });
 
         if (g.Windows.Count > 0)
         {
             var target = _recent.FirstOrDefault(r => g.Windows.Contains(r));
             if (target == IntPtr.Zero) target = g.Windows[0];
-            _menu.Items.Add(new ToolStripSeparator());
-            _menu.Items.Add("Links andocken", null, (_, _) => DockRequested?.Invoke(target, true));
-            _menu.Items.Add("Rechts andocken", null, (_, _) => DockRequested?.Invoke(target, false));
-            _menu.Items.Add(new ToolStripSeparator());
             var windows = g.Windows.ToList();
-            _menu.Items.Add(windows.Count > 1 ? "Alle Fenster schließen" : "Fenster schließen", null, (_, _) =>
+            items.Add(MenuPopup.Item.Sep());
+            items.Add(new MenuPopup.Item { Text = "Links andocken", Glyph = "\uE72B", Click = () => DockRequested?.Invoke(target, true) });
+            items.Add(new MenuPopup.Item { Text = "Rechts andocken", Glyph = "\uE72A", Click = () => DockRequested?.Invoke(target, false) });
+            items.Add(MenuPopup.Item.Sep());
+            items.Add(new MenuPopup.Item
             {
-                foreach (var h in windows) Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                Text = windows.Count > 1 ? "Alle Fenster schließen" : "Fenster schließen",
+                Glyph = "\uE711",
+                Click = () =>
+                {
+                    foreach (var h in windows) Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                },
             });
         }
 
-        _menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight);
+        ShowMenu(items);
     }
 
     private void PinGroup(Group g)

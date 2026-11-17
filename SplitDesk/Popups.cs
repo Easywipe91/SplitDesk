@@ -400,3 +400,186 @@ internal sealed class TrayFlyout : AcrylicPopup
         if (i >= 0) _tray.MouseUp(_cells[i].icon, e.Button, ScreenRect(i));
     }
 }
+
+/// <summary>Kontextmenü im Windows-11-Stil (abgerundet, dunkel, Symbole links).</summary>
+internal sealed class MenuPopup : AcrylicPopup
+{
+    public sealed class Item
+    {
+        public string Text = "";
+        public string? Glyph;
+        public Image? Icon;
+        public Action? Click;
+        public bool Separator;
+        public bool Header;
+        public bool Bold;
+        public Rectangle Bounds;
+        public bool Clickable => !Separator && !Header && Click != null;
+
+        public static Item Sep() => new() { Separator = true };
+        public static Item Head(string text) => new() { Text = text, Header = true };
+    }
+
+    private readonly List<Item> _items = new();
+    private readonly System.Windows.Forms.Timer _outside = new() { Interval = 60 };
+    private Font _itemFont = new("Segoe UI", 14f, GraphicsUnit.Pixel);
+    private Font _bold = new("Segoe UI", 14f, FontStyle.Bold, GraphicsUnit.Pixel);
+    private Font _small = new("Segoe UI", 12f, GraphicsUnit.Pixel);
+    private Font _glyph = new("Segoe MDL2 Assets", 16f, GraphicsUnit.Pixel);
+    private int _hover = -1;
+    private bool _armed;
+
+    private static readonly string GlyphFamily2 =
+        Fx.FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+    private static readonly string TextFamily =
+        Fx.FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+
+    public MenuPopup()
+    {
+        KeyPreview = true;
+        _outside.Tick += (_, _) =>
+        {
+            // Klick außerhalb schließt das Menü (falls es nicht aktiviert werden konnte)
+            bool down = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
+            if (!down) { _armed = true; return; }
+            if (_armed && !Bounds.Contains(Cursor.Position)) Close2();
+        };
+    }
+
+    /// <summary>Menü über dem Punkt öffnen (wie bei der Taskleiste nach oben), innerhalb von "clamp".</summary>
+    public void ShowAt(IEnumerable<Item> items, Point screen, int barTop, Rectangle clamp, float s)
+    {
+        SetScale(s);
+        _itemFont.Dispose(); _bold.Dispose(); _small.Dispose(); _glyph.Dispose();
+        _itemFont = new Font(TextFamily, 14f * s, GraphicsUnit.Pixel);
+        _bold = new Font(TextFamily, 14f * s, FontStyle.Bold, GraphicsUnit.Pixel);
+        _small = new Font(TextFamily, 12f * s, GraphicsUnit.Pixel);
+        _glyph = new Font(GlyphFamily2, 16f * s, GraphicsUnit.Pixel);
+
+        _items.Clear();
+        _items.AddRange(items);
+        // doppelte/abschließende Trennlinien entfernen
+        while (_items.Count > 0 && _items[^1].Separator) _items.RemoveAt(_items.Count - 1);
+        while (_items.Count > 0 && _items[0].Separator) _items.RemoveAt(0);
+
+        int pad = R(4), itemH = R(36), sepH = R(9), headH = R(28);
+        int textW;
+        using (var g = CreateGraphics())
+            textW = _items.Count == 0 ? 0 : (int)Math.Ceiling(_items.Max(i =>
+                g.MeasureString(i.Text, i.Header ? _small : i.Bold ? _bold : _itemFont).Width));
+        int w = Math.Max(R(220), textW + R(16 + 16 + 12 + 24));
+        int y = pad;
+        foreach (var it in _items)
+        {
+            int h = it.Separator ? sepH : it.Header ? headH : itemH;
+            it.Bounds = new Rectangle(pad, y, w - 2 * pad, h);
+            y += h;
+        }
+        int hgt = y + pad;
+
+        int x = Math.Max(clamp.Left + R(8), Math.Min(screen.X, clamp.Right - w - R(8)));
+        int top = Math.Min(screen.Y, barTop) - hgt - R(8);
+        Bounds = new Rectangle(x, Math.Max(clamp.Top + R(8), top), w, hgt);
+
+        _hover = -1;
+        _armed = false;
+        Show();
+        Activate();
+        _outside.Start();
+        Invalidate();
+    }
+
+    private void Close2()
+    {
+        _outside.Stop();
+        if (Visible) Hide();
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        Close2();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode == Keys.Escape) { Close2(); return; }
+        if (e.KeyCode is Keys.Down or Keys.Up)
+        {
+            int dir = e.KeyCode == Keys.Down ? 1 : -1;
+            for (int n = 0, i = _hover; n < _items.Count; n++)
+            {
+                i = (i + dir + _items.Count) % _items.Count;
+                if (_items[i].Clickable) { _hover = i; break; }
+            }
+            Invalidate();
+        }
+        if (e.KeyCode == Keys.Enter && _hover >= 0) Run(_hover);
+    }
+
+    private void Run(int i)
+    {
+        var action = _items[i].Click;
+        Close2();
+        try { action?.Invoke(); } catch { }
+    }
+
+    protected override void PaintContent(Graphics g)
+    {
+        using var white = new SolidBrush(Color.White);
+        using var gray = new SolidBrush(Color.FromArgb(170, 170, 175));
+        for (int i = 0; i < _items.Count; i++)
+        {
+            var it = _items[i];
+            var r = it.Bounds;
+            if (it.Separator)
+            {
+                using var pen = new Pen(Color.FromArgb(40, 255, 255, 255), Math.Max(1, R(1)));
+                g.DrawLine(pen, r.X - R(4), r.Y + r.Height / 2, r.Right + R(4), r.Y + r.Height / 2);
+                continue;
+            }
+            if (it.Header)
+            {
+                g.DrawString(it.Text, _small, gray, new RectangleF(r.X + R(12), r.Y, r.Width - R(12), r.Height), Fx.LeftEllipsis);
+                continue;
+            }
+            if (i == _hover) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), r, R(4));
+
+            var iconRect = new Rectangle(r.X + R(12), r.Y + (r.Height - R(16)) / 2, R(16), R(16));
+            if (it.Icon != null) g.DrawImage(it.Icon, iconRect);
+            else if (it.Glyph != null) g.DrawString(it.Glyph, _glyph, white, Rectangle.Inflate(iconRect, R(4), R(4)), Fx.Center);
+
+            var textRect = new RectangleF(iconRect.Right + R(12), r.Y, r.Right - iconRect.Right - R(20), r.Height);
+            g.DrawString(it.Text, it.Bold ? _bold : _itemFont, it.Click != null ? white : gray, textRect, Fx.LeftEllipsis);
+        }
+    }
+
+    private int HitIndex(Point p)
+    {
+        for (int i = 0; i < _items.Count; i++)
+            if (_items[i].Clickable && _items[i].Bounds.Contains(p)) return i;
+        return -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int i = HitIndex(e.Location);
+        if (i != _hover) { _hover = i; Invalidate(); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hover = -1;
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        int i = HitIndex(e.Location);
+        if (i >= 0) Run(i);
+    }
+}
