@@ -17,6 +17,10 @@ internal sealed class SettingsForm : Form
     private readonly Label _barHeightLabel = new();
     private readonly NumericUpDown _barHeight = new();
     private readonly Label _barHeightUnit = new();
+    private readonly Label _transpLabel = new();
+    private readonly TrackBar _transp = new();
+    private readonly Label _transpValue = new();
+    private readonly CheckBox _blur = new();
     private readonly ComboBox _gameSide = new();
     private readonly CheckBox _clip = new();
     private readonly ListBox _games = new();
@@ -45,7 +49,7 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(480, 694);
+        ClientSize = new Size(480, 752);
 
         // ---- Aufteilung & Fenster ----
         var g1 = Group("Aufteilung && Fenster", 10, 100);
@@ -64,8 +68,8 @@ internal sealed class SettingsForm : Form
         Place(g1, _maximize, 12, 66);
 
         // ---- Taskleiste ----
-        var g2 = Group("Taskleiste", 118, 92);
-        _ownBar.Text = "Eigene Taskleiste (Windows-Taskleiste ausblenden)";
+        var g2 = Group("Taskleiste", 118, 150);
+        _ownBar.Text = "Eigene Taskleiste im Windows-11-Stil (Windows-Taskleiste ausblenden)";
         _ownBar.AutoSize = true;
         Place(g2, _ownBar, 12, 24);
         _barSideLabel.Text = "Seite:";
@@ -83,9 +87,24 @@ internal sealed class SettingsForm : Form
         _barHeightUnit.Text = "px";
         _barHeightUnit.AutoSize = true;
         Place(g2, _barHeightUnit, 330, 57);
+        _transpLabel.Text = "Transparenz:";
+        _transpLabel.AutoSize = true;
+        Place(g2, _transpLabel, 30, 92);
+        _transp.Minimum = 0;
+        _transp.Maximum = 100;
+        _transp.TickStyle = TickStyle.None;
+        _transp.SmallChange = 5;
+        _transp.LargeChange = 10;
+        _transp.AutoSize = false;
+        Place(g2, _transp, 110, 86, 230, 30);
+        _transpValue.AutoSize = true;
+        Place(g2, _transpValue, 350, 92);
+        _blur.Text = "Hintergrund unscharf (Acrylic)";
+        _blur.AutoSize = true;
+        Place(g2, _blur, 30, 120);
 
         // ---- Spiele ----
-        var g3 = Group("Spiele", 218, 238);
+        var g3 = Group("Spiele", 276, 238);
         Lbl(g3, "Spiele laufen auf der:", 12, 28);
         _gameSide.DropDownStyle = ComboBoxStyle.DropDownList;
         _gameSide.Items.AddRange(new object[] { "linken Hälfte", "rechten Hälfte" });
@@ -112,7 +131,7 @@ internal sealed class SettingsForm : Form
         Place(g3, hint, 12, 204, 430, 30);
 
         // ---- Tastenkürzel ----
-        var g4 = Group("Tastenkürzel", 464, 168);
+        var g4 = Group("Tastenkürzel", 522, 168);
         var keys = new ListView
         {
             View = View.Details,
@@ -138,10 +157,10 @@ internal sealed class SettingsForm : Form
         // ---- Unten ----
         _autostart.Text = "Mit Windows starten (im Hintergrund)";
         _autostart.AutoSize = true;
-        Place(this, _autostart, 14, 642);
+        Place(this, _autostart, 14, 700);
         _status.AutoSize = true;
         _status.Text = "Läuft";
-        Place(this, _status, 14, 668);
+        Place(this, _status, 14, 726);
 
         ResumeLayout(false);
         PerformLayout();
@@ -201,6 +220,12 @@ internal sealed class SettingsForm : Form
         {
             if (!_loading) { _cfg().TaskbarHeight = (int)_barHeight.Value; Debounce(); }
         };
+        _transp.ValueChanged += (_, _) =>
+        {
+            _transpValue.Text = $"{_transp.Value} %";
+            if (!_loading) { _cfg().TaskbarTransparency = _transp.Value; Debounce(); }
+        };
+        _blur.CheckedChanged += (_, _) => { if (!_loading) { _cfg().TaskbarBlur = _blur.Checked; Changed(); } };
         _gameSide.SelectedIndexChanged += (_, _) =>
         {
             if (!_loading) { _cfg().GameSide = _gameSide.SelectedIndex == 1 ? "Right" : "Left"; Changed(); }
@@ -274,6 +299,7 @@ internal sealed class SettingsForm : Form
         bool own = _ownBar.Checked;
         _barSide.Enabled = _barHeight.Enabled = own;
         _barSideLabel.Enabled = _barHeightLabel.Enabled = _barHeightUnit.Enabled = own;
+        _transp.Enabled = _transpLabel.Enabled = _transpValue.Enabled = _blur.Enabled = own;
     }
 
     /// <summary>Alle Felder aus der aktuellen Konfiguration füllen.</summary>
@@ -289,6 +315,9 @@ internal sealed class SettingsForm : Form
             _ownBar.Checked = cfg.HideWindowsTaskbar;
             _barSide.SelectedIndex = cfg.TaskbarOnLeft ? 0 : 1;
             _barHeight.Value = Math.Clamp(cfg.TaskbarHeight, (int)_barHeight.Minimum, (int)_barHeight.Maximum);
+            _transp.Value = Math.Clamp(cfg.TaskbarTransparency, 0, 100);
+            _transpValue.Text = $"{_transp.Value} %";
+            _blur.Checked = cfg.TaskbarBlur;
             _gameSide.SelectedIndex = cfg.GamesOnLeft ? 0 : 1;
             _clip.Checked = cfg.ClipCursorInGames;
             _autostart.Checked = Autostart.IsEnabled;

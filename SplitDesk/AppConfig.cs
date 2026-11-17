@@ -20,6 +20,18 @@ internal sealed class AppConfig
     /// <summary>Höhe der eigenen Taskleiste bei 100 % Skalierung.</summary>
     public int TaskbarHeight { get; set; } = 48;
 
+    /// <summary>Transparenz der eigenen Taskleiste in Prozent (0 = deckend, 100 = nur Unschärfe).</summary>
+    public int TaskbarTransparency { get; set; } = 50;
+
+    /// <summary>Acrylic-Unschärfe hinter der eigenen Taskleiste.</summary>
+    public bool TaskbarBlur { get; set; } = true;
+
+    /// <summary>Zusätzlich angeheftete Programme (Exe-Pfad oder shell:AppsFolder\AUMID).</summary>
+    public List<PinEntry> ExtraPins { get; set; } = new();
+
+    /// <summary>Windows-Pins (Verknüpfungspfade), die in der eigenen Leiste ausgeblendet sind.</summary>
+    public List<string> HiddenPins { get; set; } = new();
+
     /// <summary>Originale Windows-Taskleiste ausblenden.</summary>
     public bool HideWindowsTaskbar { get; set; } = false;
 
@@ -104,4 +116,10 @@ internal sealed class AppConfig
         }
         catch { /* best effort */ }
     }
+}
+
+internal sealed class PinEntry
+{
+    public string Path { get; set; } = "";
+    public string Name { get; set; } = "";
 }

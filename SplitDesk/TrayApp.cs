@@ -12,6 +12,7 @@ internal sealed class TrayApp : ApplicationContext
     private Layout _layout;
     private readonly SplitTaskbar _bar;
     private readonly TaskbarHider _hider = new();
+    private readonly TrayHost _trayHost = new();
     private readonly GameManager _games;
     private readonly ZoneManager _zones;
     private readonly NotifyIcon _tray;
@@ -25,7 +26,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         _cfg = AppConfig.Load();
 
-        _bar = new SplitTaskbar();
+        _bar = new SplitTaskbar(() => _cfg, _trayHost);
         _ = _bar.Handle; // Fenster erzeugen (für DPI und Hotkeys)
         _layout = ComputeLayout();
 
@@ -38,6 +39,7 @@ internal sealed class TrayApp : ApplicationContext
         _bar.TrayToggleRequested += () => _hider.SetTemporarilyShown(!_hider.TemporarilyShown);
         _bar.ExplorerRestarted += () => { if (_cfg.HideWindowsTaskbar) _hider.Activate(_layout.Monitor); };
         _bar.DockRequested += (h, left) => _zones.DockWindow(h, left);
+        _bar.PinsChanged += () => _cfg.Save();
 
         ApplyTaskbarMode();
 
@@ -172,12 +174,17 @@ internal sealed class TrayApp : ApplicationContext
         if (_cfg.HideWindowsTaskbar)
         {
             _hider.Activate(_layout.Monitor);
+            _bar.ApplyStyle();
             _bar.ApplyBounds(_layout.Taskbar);
             _bar.Show();
+            _trayHost.Start();   // Tray-Symbole in die eigene Leiste holen
             _bar.RefreshWindows();
+            _bar.UpdateClock();
         }
         else
         {
+            _trayHost.Stop();    // Tray-Symbole gehen zurück an Windows
+            _bar.HidePopups();
             _hider.Restore();
             _bar.Hide(); // Fenster bleibt für Hotkeys erhalten
         }
@@ -296,6 +303,7 @@ internal sealed class TrayApp : ApplicationContext
         try { _showWait?.Unregister(null); } catch { }
         try { _games?.Dispose(); } catch { }
         try { _zones?.Dispose(); } catch { }
+        try { _trayHost.Stop(); } catch { }
         try { _hider.Restore(); } catch { }
         try
         {

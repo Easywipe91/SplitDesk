@@ -1,26 +1,68 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Net.NetworkInformation;
+using MsNotifyIcon = ManagedShell.WindowsTray.NotifyIcon;
+
 namespace SplitDesk;
 
-/// <summary>Schlanke eigene Taskleiste, die nur eine Hälfte belegt.</summary>
+/// <summary>
+/// Eigene Taskleiste im Windows-11-Stil für eine Monitorhälfte: durchsichtig (Acrylic),
+/// angeheftete Apps, Gruppierung, Vorschaubilder, Tray-Symbole mit Pfeil und Uhr.
+/// </summary>
 internal sealed class SplitTaskbar : Form
 {
-    private static readonly Color BackCol = Color.FromArgb(28, 28, 30);
-    private static readonly Color ButtonCol = Color.FromArgb(28, 28, 30);
-    private static readonly Color HoverCol = Color.FromArgb(55, 55, 60);
-    private static readonly Color ActiveCol = Color.FromArgb(62, 62, 70);
-    private static readonly Color AccentCol = Color.FromArgb(76, 160, 255);
+    private sealed class Group
+    {
+        public string Key = "";
+        public PinInfo? Pin;
+        public string? ExePath;
+        public string? Aumid;
+        public string Name = "";
+        public Bitmap? Icon;
+        public bool IconTried;
+        public readonly List<IntPtr> Windows = new();
+        public Rectangle Bounds;
+    }
 
-    private readonly TableLayoutPanel _table;
-    private readonly FlowLayoutPanel _windows;
-    private readonly Button _start;
-    private readonly Button _tray;
-    private readonly Label _clock;
-    private readonly ContextMenuStrip _winMenu;
-    private readonly Dictionary<IntPtr, Button> _buttons = new();
-    private readonly Dictionary<IntPtr, Image?> _icons = new();
-    private readonly List<IntPtr> _order = new();
+    private enum Part { None, Start, Group, Chevron, Tray, System, Clock, Desktop }
+
+    private readonly record struct Hit(Part Part, Group? Group = null, MsNotifyIcon? Tray = null);
+
+    private readonly Func<AppConfig> _cfg;
+    private readonly TrayHost _tray;
+    private readonly ThumbnailPopup _thumbs = new();
+    private readonly TrayFlyout _flyout;
+    private readonly ContextMenuStrip _menu = new() { Renderer = new DarkMenuRenderer() };
+    private readonly System.Windows.Forms.Timer _popupTimer = new() { Interval = 60 };
     private readonly uint _taskbarCreatedMsg = Native.RegisterWindowMessage("TaskbarCreated");
+    private readonly string _glyphFamily;
+    private readonly string _textFamily;
+
+    private List<Group> _groups = new();
+    private readonly List<string> _runOrder = new();
+    private List<PinInfo> _pins = new();
+    private DateTime _pinsLoaded = DateTime.MinValue;
+    private readonly Dictionary<IntPtr, (string key, string? exe, string? aumid)> _winInfo = new();
+    private readonly List<IntPtr> _recent = new();
+    private readonly List<(MsNotifyIcon icon, Rectangle rect)> _inlineTray = new();
+
+    private Rectangle _start, _chevron, _system, _clock, _desktop;
+    private Hit _hover, _pressed;
     private IntPtr _lastForeground;
-    private IntPtr _menuTarget;
+    private Bitmap? _buffer;
+    private float _s = 1f;
+    private bool _centered = true;
+    private Color _accent = Color.FromArgb(76, 194, 255);
+    private bool _wifi;
+    private DateTime _netChecked = DateTime.MinValue;
+    private string _clockText = "";
+    private Font _clockFont = new("Segoe UI", 12f, GraphicsUnit.Pixel);
+    private Font _glyphFont = new("Segoe MDL2 Assets", 16f, GraphicsUnit.Pixel);
+    private Group? _hoverCandidate;
+    private DateTime _hoverSince;
+    private DateTime? _leaveSince;
 
     public bool AllowClose { get; set; }
 
@@ -28,71 +70,32 @@ internal sealed class SplitTaskbar : Form
     public event Action? TrayToggleRequested;
     public event Action? ExplorerRestarted;
     public event Action<IntPtr, bool>? DockRequested;
+    public event Action? PinsChanged;
 
-    public SplitTaskbar()
+    public SplitTaskbar(Func<AppConfig> cfg, TrayHost tray)
     {
+        _cfg = cfg;
+        _tray = tray;
+        _flyout = new TrayFlyout(tray);
+        _glyphFamily = Fx.FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+        _textFamily = Fx.FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        BackColor = BackCol;
-        ForeColor = Color.White;
-        Font = new Font("Segoe UI", 9f);
-        DoubleBuffered = true;
+        BackColor = Color.Black;
         AutoScaleMode = AutoScaleMode.None;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque
+                 | ControlStyles.ResizeRedraw, true);
 
-        _start = MakeButton("⊞", 16f); // ⊞
-        _start.Click += (_, _) => Win.Tap(Native.VK_LWIN);
-
-        _tray = MakeButton("˄", 12f); // ˄
-        _tray.Click += (_, _) => TrayToggleRequested?.Invoke();
-
-        _clock = new Label
+        _popupTimer.Tick += (_, _) => OnPopupTimer();
+        _tray.Changed += () =>
         {
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = Color.White,
-            Margin = Padding.Empty,
+            if (!Visible) return;
+            Relayout();
+            Invalidate();
+            _flyout.RefreshIcons();
         };
-        _clock.Click += (_, _) => Win.Tap(Native.VK_LWIN, Native.VK_N); // Kalender/Benachrichtigungen
-
-        _windows = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            WrapContents = false,
-            AutoScroll = false,
-            Margin = Padding.Empty,
-            Padding = new Padding(2, 0, 2, 0),
-            BackColor = BackCol,
-        };
-
-        _table = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 4,
-            RowCount = 1,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-            BackColor = BackCol,
-        };
-        _table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
-        _table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
-        _table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
-        _table.Controls.Add(_start, 0, 0);
-        _table.Controls.Add(_windows, 1, 0);
-        _table.Controls.Add(_tray, 2, 0);
-        _table.Controls.Add(_clock, 3, 0);
-        Controls.Add(_table);
-
-        _winMenu = new ContextMenuStrip();
-        _winMenu.Items.Add("Links andocken", null, (_, _) => DockRequested?.Invoke(_menuTarget, true));
-        _winMenu.Items.Add("Rechts andocken", null, (_, _) => DockRequested?.Invoke(_menuTarget, false));
-        _winMenu.Items.Add(new ToolStripSeparator());
-        _winMenu.Items.Add("Schließen", null, (_, _) =>
-            Native.PostMessage(_menuTarget, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero));
-
-        UpdateClock();
     }
 
     protected override CreateParams CreateParams
@@ -107,44 +110,63 @@ internal sealed class SplitTaskbar : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    private Button MakeButton(string text, float size)
+    protected override void OnHandleCreated(EventArgs e)
     {
-        var b = new Button
-        {
-            Text = text,
-            Dock = DockStyle.Fill,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI Symbol", size),
-            ForeColor = Color.White,
-            BackColor = ButtonCol,
-            Margin = Padding.Empty,
-            TabStop = false,
-            UseMnemonic = false,
-        };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = HoverCol;
-        return b;
+        base.OnHandleCreated(e);
+        ApplyStyle();
     }
 
-    /// <summary>Position/Größe setzen und Spalten passend zur Höhe skalieren.</summary>
+    private int R(float v) => (int)Math.Round(v * _s);
+
+    // ---------------- Öffentliche Steuerung ----------------
+
+    /// <summary>Transparenz/Unschärfe, Ausrichtung und Akzentfarbe aus Konfiguration und Windows übernehmen.</summary>
+    public void ApplyStyle()
+    {
+        if (!IsHandleCreated) return;
+        var cfg = _cfg();
+        int alpha = (int)Math.Round(255 * (100 - Math.Clamp(cfg.TaskbarTransparency, 0, 100)) / 100.0);
+        Fx.Acrylic(Handle, cfg.TaskbarBlur, Color.FromArgb(28, 28, 30), alpha);
+        _centered = Fx.TaskbarCentered();
+        _accent = Fx.AccentLight();
+        Relayout();
+        Invalidate();
+    }
+
     public void ApplyBounds(Rectangle bounds)
     {
         Bounds = bounds;
-        int h = bounds.Height;
-        _table.ColumnStyles[0].Width = h;
-        _table.ColumnStyles[2].Width = (int)(h * 0.65);
-        _table.ColumnStyles[3].Width = (int)(h * 2.0);
-        float fontPx = Math.Max(9f, h / 4.2f);
-        _clock.Font = new Font("Segoe UI", fontPx, GraphicsUnit.Pixel);
-        foreach (var b in _buttons.Values) SizeWindowButton(b);
-        LayoutWindowButtons();
+        uint dpi = IsHandleCreated ? Native.GetDpiForWindow(Handle) : 96;
+        float s = (dpi == 0 ? 96 : dpi) / 96f;
+        if (Math.Abs(s - _s) > 0.01f)
+        {
+            _s = s;
+            foreach (var g in _groups) { g.Icon?.Dispose(); g.Icon = null; g.IconTried = false; }
+        }
+        _clockFont.Dispose();
+        _glyphFont.Dispose();
+        _clockFont = new Font(_textFamily, 12f * _s, GraphicsUnit.Pixel);
+        _glyphFont = new Font(_glyphFamily, 16f * _s, GraphicsUnit.Pixel);
+        Relayout();
+        Invalidate();
+    }
+
+    public void HidePopups()
+    {
+        _thumbs.HideNow();
+        if (_flyout.Visible) _flyout.Hide();
+        _popupTimer.Stop();
     }
 
     public void SetLastForeground(IntPtr h)
     {
         if (h == IntPtr.Zero || Win.IsOwnProcess(h)) return;
-        _lastForeground = Native.GetAncestor(h, Native.GA_ROOT);
-        HighlightActive();
+        h = Native.GetAncestor(h, Native.GA_ROOT);
+        _lastForeground = h;
+        _recent.Remove(h);
+        _recent.Insert(0, h);
+        if (_recent.Count > 40) _recent.RemoveAt(_recent.Count - 1);
+        Invalidate();
     }
 
     /// <summary>Im Spiel: hinter das Spiel legen. Sonst: immer im Vordergrund.</summary>
@@ -154,8 +176,9 @@ internal sealed class SplitTaskbar : Form
         const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE;
         if (gameForeground)
         {
+            HidePopups();
             Native.SetWindowPos(Handle, Native.HWND_NOTOPMOST, 0, 0, 0, 0, flags);
-            if (game != IntPtr.Zero) Native.SetWindowPos(Handle, game, 0, 0, 0, 0, flags); // direkt hinter das Spiel
+            if (game != IntPtr.Zero) Native.SetWindowPos(Handle, game, 0, 0, 0, 0, flags);
         }
         else
         {
@@ -166,180 +189,627 @@ internal sealed class SplitTaskbar : Form
     public void UpdateClock()
     {
         var now = DateTime.Now;
-        _clock.Text = $"{now:HH:mm}\n{now:dd.MM.yyyy}";
+        var text = now.ToString("t") + "|" + now.ToString("d");
+        if (text == _clockText) return;
+        _clockText = text;
+        Relayout();
+        Invalidate();
     }
 
-    // ---------------- Fensterliste ----------------
+    // ---------------- Fenster & Pins einsammeln ----------------
+
+    private (string key, string? exe, string? aumid) InfoFor(IntPtr h)
+    {
+        if (_winInfo.TryGetValue(h, out var info)) return info;
+        var path = Win.ProcessPath(Win.Pid(h));
+        bool frameHost = path != null && path.EndsWith("applicationframehost.exe", StringComparison.OrdinalIgnoreCase);
+        string? aumid = path == null || frameHost ? WinShell.GetAumid(h) : null;
+        string key = aumid != null
+            ? "aumid:" + aumid.ToLowerInvariant()
+            : path != null && !frameHost ? path.ToLowerInvariant() : "hwnd:" + h.ToInt64();
+        info = (key, frameHost ? null : path, aumid);
+        if (aumid != null || !frameHost) _winInfo[h] = info; // Store-App ohne ID: später nochmal versuchen
+        return info;
+    }
+
+    private void ReloadPins()
+    {
+        _pins = Pins.Load(_cfg());
+        _pinsLoaded = DateTime.UtcNow;
+    }
 
     public void RefreshWindows()
     {
-        var current = new List<IntPtr>();
+        if ((DateTime.UtcNow - _pinsLoaded).TotalSeconds > 20) ReloadPins();
+
+        var wins = new List<IntPtr>();
         Native.EnumWindows((h, _) =>
         {
-            if (Win.IsAppWindow(h)) current.Add(h);
+            if (Win.IsAppWindow(h)) wins.Add(h);
             return true;
         }, IntPtr.Zero);
 
-        var currentSet = current.ToHashSet();
-        _order.RemoveAll(h => !currentSet.Contains(h));
-        // EnumWindows liefert Z-Reihenfolge; neue Fenster hinten anhängen, damit die Leiste ruhig bleibt
-        foreach (var h in Enumerable.Reverse(current))
-            if (!_order.Contains(h)) _order.Add(h);
-
-        _windows.SuspendLayout();
-
-        foreach (var dead in _buttons.Keys.Where(k => !currentSet.Contains(k)).ToList())
+        var running = new Dictionary<string, List<IntPtr>>();
+        var infos = new Dictionary<string, (string? exe, string? aumid)>();
+        foreach (var h in Enumerable.Reverse(wins)) // älteste zuerst
         {
-            var b = _buttons[dead];
-            _windows.Controls.Remove(b);
-            b.Dispose();
-            _buttons.Remove(dead);
-            if (_icons.TryGetValue(dead, out var img)) img?.Dispose();
-            _icons.Remove(dead);
+            var info = InfoFor(h);
+            if (!running.TryGetValue(info.key, out var list)) running[info.key] = list = new List<IntPtr>();
+            list.Add(h);
+            infos.TryAdd(info.key, (info.exe, info.aumid));
         }
 
-        for (int i = 0; i < _order.Count; i++)
+        var old = new Dictionary<string, Group>();
+        foreach (var g in _groups) old.TryAdd(g.Key, g);
+        Group Take(string key)
         {
-            var h = _order[i];
-            if (!_buttons.TryGetValue(h, out var b))
+            if (!old.TryGetValue(key, out var g)) old[key] = g = new Group { Key = key };
+            return g;
+        }
+
+        var result = new List<Group>();
+        var used = new HashSet<string>();
+        foreach (var pin in _pins)
+        {
+            if (!used.Add(pin.Key)) continue;
+            var g = Take(pin.Key);
+            if (g.Pin?.IconSource != pin.IconSource) { g.Icon?.Dispose(); g.Icon = null; g.IconTried = false; }
+            g.Pin = pin;
+            g.Name = pin.Name;
+            result.Add(g);
+        }
+
+        _runOrder.RemoveAll(k => !running.ContainsKey(k) || used.Contains(k));
+        foreach (var key in running.Keys)
+            if (!used.Contains(key) && !_runOrder.Contains(key)) _runOrder.Add(key);
+        foreach (var key in _runOrder)
+        {
+            var g = Take(key);
+            if (g.Pin != null) { g.Pin = null; g.Name = ""; g.Icon?.Dispose(); g.Icon = null; g.IconTried = false; }
+            result.Add(g);
+        }
+
+        foreach (var g in result)
+        {
+            var now = running.TryGetValue(g.Key, out var l) ? l : new List<IntPtr>();
+            g.Windows.RemoveAll(h => !now.Contains(h));
+            foreach (var h in now)
+                if (!g.Windows.Contains(h)) g.Windows.Add(h);
+
+            if (infos.TryGetValue(g.Key, out var inf))
             {
-                b = CreateWindowButton(h);
-                _buttons[h] = b;
-                _windows.Controls.Add(b);
+                g.ExePath ??= inf.exe;
+                if (g.Aumid == null && inf.aumid != null)
+                {
+                    g.Aumid = inf.aumid;
+                    g.IconTried = false;
+                }
             }
-            var title = Win.Title(h);
-            if (b.Text != title) b.Text = title;
-            _windows.Controls.SetChildIndex(b, i);
+            if (g.Name.Length == 0) g.Name = AppName(g);
+            if (g.Icon == null && !g.IconTried) LoadIcon(g);
         }
 
-        LayoutWindowButtons();
-        _windows.ResumeLayout();
-        HighlightActive();
-    }
+        foreach (var og in old.Values)
+            if (!result.Contains(og)) og.Icon?.Dispose();
+        _groups = result;
 
-    private Button CreateWindowButton(IntPtr h)
-    {
-        var b = new Button
-        {
-            Tag = h,
-            FlatStyle = FlatStyle.Flat,
-            ForeColor = Color.White,
-            BackColor = ButtonCol,
-            TextAlign = ContentAlignment.MiddleLeft,
-            ImageAlign = ContentAlignment.MiddleLeft,
-            TextImageRelation = TextImageRelation.ImageBeforeText,
-            AutoEllipsis = true,
-            TabStop = false,
-            UseMnemonic = false,
-            Margin = new Padding(1, 3, 1, 3),
-            Padding = new Padding(4, 0, 2, 0),
-        };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = HoverCol;
-        b.Paint += PaintIndicator;
-        SizeWindowButton(b);
+        foreach (var h in _winInfo.Keys.Where(k => !Native.IsWindow(k)).ToList()) _winInfo.Remove(h);
+        _recent.RemoveAll(h => !Native.IsWindow(h));
 
-        if (!_icons.TryGetValue(h, out var icon))
+        if ((DateTime.UtcNow - _netChecked).TotalSeconds > 5)
         {
-            icon = LoadIcon(h, Math.Max(16, (int)(Height * 0.42)));
-            _icons[h] = icon;
-        }
-        b.Image = icon;
-
-        b.MouseUp += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Left) OnWindowClick(h);
-            else if (e.Button == MouseButtons.Middle) Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            else if (e.Button == MouseButtons.Right)
+            _netChecked = DateTime.UtcNow;
+            try
             {
-                _menuTarget = h;
-                _winMenu.Show(b, e.Location);
+                _wifi = NetworkInterface.GetAllNetworkInterfaces().Any(n =>
+                    n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211);
             }
-        };
-        return b;
-    }
+            catch { _wifi = false; }
+        }
 
-    private void SizeWindowButton(Button b) => b.Height = Math.Max(20, Height - 6);
+        Relayout();
+        Invalidate();
 
-    private void LayoutWindowButtons()
-    {
-        if (_buttons.Count == 0) return;
-        int avail = _windows.ClientSize.Width - _windows.Padding.Horizontal;
-        int max = (int)(Height * 4.5);
-        int min = Height;
-        int w = Math.Clamp(avail / _buttons.Count - 2, min, max);
-        foreach (var b in _buttons.Values)
-            if (b.Width != w) b.Width = w;
-    }
-
-    private void PaintIndicator(object? sender, PaintEventArgs e)
-    {
-        if (sender is not Button b || b.Tag is not IntPtr h) return;
-        bool active = h == _lastForeground && !Native.IsIconic(h);
-        using var brush = new SolidBrush(active ? AccentCol : Color.FromArgb(110, 110, 120));
-        int barW = active ? b.Width / 3 : b.Width / 6;
-        e.Graphics.FillRectangle(brush, (b.Width - barW) / 2, b.Height - 3, barW, 3);
-    }
-
-    private void HighlightActive()
-    {
-        foreach (var (h, b) in _buttons)
+        if (_thumbs.Visible && _thumbs.Group is Group tg)
         {
-            var col = h == _lastForeground && !Native.IsIconic(h) ? ActiveCol : ButtonCol;
-            if (b.BackColor != col) b.BackColor = col;
-            b.Invalidate();
+            if (!_groups.Contains(tg) || tg.Windows.Count == 0) _thumbs.HideNow();
+            else _thumbs.UpdateWindows(tg.Windows);
         }
     }
 
-    private void OnWindowClick(IntPtr h)
-    {
-        if (h == _lastForeground && !Native.IsIconic(h))
-        {
-            Native.ShowWindow(h, Native.SW_MINIMIZE);
-            _lastForeground = IntPtr.Zero;
-        }
-        else
-        {
-            Win.Activate(h);
-            _lastForeground = h;
-        }
-        HighlightActive();
-    }
-
-    private static Image? LoadIcon(IntPtr h, int size)
+    private static string AppName(Group g)
     {
         try
         {
-            IntPtr hIcon = IntPtr.Zero;
-            foreach (int type in new[] { Native.ICON_SMALL2, Native.ICON_SMALL, Native.ICON_BIG })
+            if (g.ExePath != null)
             {
-                Native.SendMessageTimeout(h, Native.WM_GETICON, new IntPtr(type), IntPtr.Zero,
-                    Native.SMTO_ABORTIFHUNG, 50, out hIcon);
-                if (hIcon != IntPtr.Zero) break;
-            }
-            if (hIcon == IntPtr.Zero) hIcon = Native.GetClassLongPtr(h, Native.GCLP_HICONSM);
-            if (hIcon == IntPtr.Zero) hIcon = Native.GetClassLongPtr(h, Native.GCLP_HICON);
-
-            if (hIcon != IntPtr.Zero)
-            {
-                using var ico = Icon.FromHandle(hIcon);
-                using var bmp = ico.ToBitmap();
-                return new Bitmap(bmp, size, size);
-            }
-
-            var path = Win.ProcessPath(Win.Pid(h));
-            if (path != null)
-            {
-                using var ico = Icon.ExtractAssociatedIcon(path);
-                if (ico != null)
-                {
-                    using var bmp = ico.ToBitmap();
-                    return new Bitmap(bmp, size, size);
-                }
+                var vi = FileVersionInfo.GetVersionInfo(g.ExePath);
+                if (!string.IsNullOrWhiteSpace(vi.FileDescription)) return vi.FileDescription!.Trim();
+                return Path.GetFileNameWithoutExtension(g.ExePath);
             }
         }
-        catch { /* kein Icon */ }
-        return null;
+        catch { }
+        return g.Windows.Count > 0 ? Win.Title(g.Windows[0]) : "";
+    }
+
+    private void LoadIcon(Group g)
+    {
+        g.IconTried = true;
+        int size = _s >= 1.5f ? 48 : 32;
+        string? src = g.Pin?.IconSource
+                      ?? (g.Aumid != null ? Pins.AppsFolderPrefix + g.Aumid : g.ExePath);
+        if (src != null) g.Icon = WinShell.ShellIcon(src, size);
+        if (g.Icon == null && g.Windows.Count > 0) g.Icon = WinShell.WindowIcon(g.Windows[0], size);
+    }
+
+    // ---------------- Layout ----------------
+
+    private void Relayout()
+    {
+        int w = ClientSize.Width, h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        int bw = R(44), bh = R(40), top = (h - bh) / 2;
+
+        int x = w;
+        _desktop = new Rectangle(x - R(10), 0, R(10), h);
+        x = _desktop.Left - R(4);
+
+        var parts = (_clockText.Length > 0 ? _clockText : DateTime.Now.ToString("t") + "|" + DateTime.Now.ToString("d")).Split('|');
+        int textW;
+        using (var g = CreateGraphics())
+        {
+            textW = (int)Math.Ceiling(parts.Max(p => g.MeasureString(p, _clockFont).Width));
+        }
+        int cw = textW + R(18);
+        _clock = new Rectangle(x - cw, top, cw, bh);
+        x = _clock.Left - R(2);
+
+        _inlineTray.Clear();
+        var pinned = _tray.Running ? _tray.Pinned : Array.Empty<MsNotifyIcon>();
+        if (pinned.Count == 0)
+        {
+            _system = new Rectangle(x - R(64), top, R(64), bh);
+            x = _system.Left - R(2);
+        }
+        else
+        {
+            _system = Rectangle.Empty;
+            for (int i = pinned.Count - 1; i >= 0; i--)
+            {
+                var r = new Rectangle(x - R(30), top, R(30), bh);
+                _inlineTray.Insert(0, (pinned[i], r));
+                x = r.Left;
+            }
+            x -= R(2);
+        }
+
+        _chevron = new Rectangle(x - R(28), top, R(28), bh);
+        int rightLimit = _chevron.Left - R(12);
+
+        int n = 1 + _groups.Count;
+        int stride = R(46);
+        int total = stride * (n - 1) + bw;
+        int avail = rightLimit - R(8);
+        if (total > avail && n > 1)
+        {
+            stride = Math.Max(R(30), (avail - bw) / (n - 1));
+            total = stride * (n - 1) + bw;
+        }
+        int x0 = _centered ? (w - total) / 2 : R(8);
+        x0 = Math.Max(R(4), Math.Min(x0, rightLimit - total));
+
+        _start = new Rectangle(x0, top, bw, bh);
+        for (int i = 0; i < _groups.Count; i++)
+            _groups[i].Bounds = new Rectangle(x0 + (i + 1) * stride, top, Math.Min(bw, stride - R(2)), bh);
+    }
+
+    // ---------------- Zeichnen ----------------
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var size = ClientSize;
+        if (size.Width <= 0 || size.Height <= 0) return;
+        if (_buffer == null || _buffer.Size != size)
+        {
+            _buffer?.Dispose();
+            _buffer = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+        }
+        using (var g = Graphics.FromImage(_buffer))
+        {
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.Clear(Color.Transparent);
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            Draw(g);
+        }
+        e.Graphics.CompositingMode = CompositingMode.SourceCopy;
+        e.Graphics.DrawImageUnscaled(_buffer, 0, 0);
+    }
+
+    private bool IsActive(Group g) =>
+        _lastForeground != IntPtr.Zero && g.Windows.Contains(_lastForeground) && !Native.IsIconic(_lastForeground);
+
+    private void DrawButton(Graphics g, Rectangle r, Hit me, bool active)
+    {
+        bool hover = _hover == me, pressed = _pressed == me && hover;
+        int a = pressed ? 12 : hover && active ? 30 : hover ? 22 : active ? 16 : 0;
+        Fx.FillRound(g, Color.FromArgb(a, 255, 255, 255), r, R(4));
+    }
+
+    private void Draw(Graphics g)
+    {
+        using var white = new SolidBrush(Color.White);
+        using (var line = new SolidBrush(Color.FromArgb(28, 255, 255, 255)))
+            g.FillRectangle(line, 0, 0, ClientSize.Width, Math.Max(1, R(1)));
+
+        // Start
+        var startHit = new Hit(Part.Start);
+        DrawButton(g, _start, startHit, false);
+        DrawStartIcon(g, _start, _pressed == startHit && _hover == startHit);
+
+        // Apps
+        foreach (var grp in _groups)
+        {
+            var hit = new Hit(Part.Group, grp);
+            bool active = IsActive(grp);
+            DrawButton(g, grp.Bounds, hit, active);
+            int sz = _pressed == hit && _hover == hit ? R(20) : R(24);
+            var ir = new Rectangle(grp.Bounds.X + (grp.Bounds.Width - sz) / 2,
+                grp.Bounds.Y + (grp.Bounds.Height - sz) / 2 - R(1), sz, sz);
+            if (grp.Icon != null) g.DrawImage(grp.Icon, ir);
+            else g.DrawString("", _glyphFont, white, ir, Fx.Center);
+
+            if (grp.Windows.Count > 0)
+            {
+                int iw = active ? R(16) : R(6), ih = Math.Max(2, R(3));
+                var col = active ? _accent : Color.FromArgb(157, 157, 160);
+                Fx.FillRound(g, col, new RectangleF(grp.Bounds.X + (grp.Bounds.Width - iw) / 2f,
+                    grp.Bounds.Bottom - ih - R(1), iw, ih), ih / 2f);
+            }
+        }
+
+        // Pfeil
+        var chevHit = new Hit(Part.Chevron);
+        DrawButton(g, _chevron, chevHit, _flyout.Visible);
+        using (var small = new Font(_glyphFamily, 12f * _s, GraphicsUnit.Pixel))
+            g.DrawString(_flyout.Visible ? "" : "", small, white, _chevron, Fx.Center);
+
+        // Tray direkt in der Leiste
+        foreach (var (icon, r) in _inlineTray)
+        {
+            DrawButton(g, r, new Hit(Part.Tray, null, icon), false);
+            var img = _tray.Image(icon);
+            int sz = R(16);
+            if (img != null) g.DrawImage(img, new Rectangle(r.X + (r.Width - sz) / 2, r.Y + (r.Height - sz) / 2, sz, sz));
+        }
+
+        // Netzwerk + Lautstärke (falls keine System-Symbole aus dem Tray kommen)
+        if (!_system.IsEmpty)
+        {
+            DrawButton(g, _system, new Hit(Part.System), false);
+            var left = new Rectangle(_system.X, _system.Y, _system.Width / 2, _system.Height);
+            var right = new Rectangle(_system.X + _system.Width / 2, _system.Y, _system.Width / 2, _system.Height);
+            g.DrawString(_wifi ? "" : "", _glyphFont, white, left, Fx.Center);
+            g.DrawString("", _glyphFont, white, right, Fx.Center);
+        }
+
+        // Uhr
+        DrawButton(g, _clock, new Hit(Part.Clock), false);
+        var parts = _clockText.Split('|');
+        if (parts.Length == 2)
+        {
+            int lh = R(16);
+            var r1 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2 - lh, _clock.Width, lh);
+            var r2 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2, _clock.Width, lh);
+            g.DrawString(parts[0], _clockFont, white, r1, Fx.Center);
+            g.DrawString(parts[1], _clockFont, white, r2, Fx.Center);
+        }
+
+        // Desktop anzeigen
+        if (_hover == new Hit(Part.Desktop))
+            using (var b = new SolidBrush(Color.FromArgb(18, 255, 255, 255)))
+                g.FillRectangle(b, _desktop);
+        using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255), Math.Max(1, R(1))))
+            g.DrawLine(pen, _desktop.Left, _desktop.Top + R(14), _desktop.Left, _desktop.Bottom - R(14));
+    }
+
+    /// <summary>Eigenes Startsymbol: zwei Hälften (links Akzentfarbe).</summary>
+    private void DrawStartIcon(Graphics g, Rectangle r, bool pressed)
+    {
+        float sz = pressed ? R(19) : R(22);
+        float gap = sz * 0.1f, half = (sz - gap) / 2, hgt = sz * 0.82f;
+        float x = r.X + (r.Width - sz) / 2f, y = r.Y + (r.Height - hgt) / 2f;
+        Fx.FillRound(g, _accent, new RectangleF(x, y, half, hgt), sz * 0.12f);
+        Fx.FillRound(g, Color.FromArgb(185, 190, 200), new RectangleF(x + half + gap, y, half, hgt), sz * 0.12f);
+    }
+
+    // ---------------- Maus ----------------
+
+    private Hit HitTest(Point p)
+    {
+        if (_start.Contains(p)) return new Hit(Part.Start);
+        foreach (var g in _groups)
+            if (g.Bounds.Contains(p)) return new Hit(Part.Group, g);
+        if (_chevron.Contains(p)) return new Hit(Part.Chevron);
+        foreach (var (icon, r) in _inlineTray)
+            if (r.Contains(p)) return new Hit(Part.Tray, null, icon);
+        if (_system.Contains(p)) return new Hit(Part.System);
+        if (_clock.Contains(p)) return new Hit(Part.Clock);
+        if (_desktop.Contains(p)) return new Hit(Part.Desktop);
+        return default;
+    }
+
+    private Rectangle TrayRect(MsNotifyIcon icon)
+    {
+        foreach (var (i, r) in _inlineTray)
+            if (ReferenceEquals(i, icon)) return RectangleToScreen(r);
+        return Rectangle.Empty;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var hit = HitTest(e.Location);
+        if (hit != _hover)
+        {
+            if (_hover.Tray != null) _tray.MouseLeave(_hover.Tray);
+            if (hit.Tray != null) _tray.MouseEnter(hit.Tray, TrayRect(hit.Tray));
+            _hover = hit;
+            Invalidate();
+        }
+        else if (hit.Tray != null)
+        {
+            _tray.MouseMove(hit.Tray);
+        }
+        if (hit.Group is { Windows.Count: > 0 } || _thumbs.Visible) _popupTimer.Start();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hover.Tray != null) _tray.MouseLeave(_hover.Tray);
+        _hover = default;
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        var hit = HitTest(e.Location);
+        _pressed = hit;
+        _thumbs.HideNow();
+        if (hit.Tray != null) _tray.MouseDown(hit.Tray, e.Button, TrayRect(hit.Tray));
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        var hit = HitTest(e.Location);
+        if (hit.Tray != null) _tray.MouseUp(hit.Tray, e.Button, TrayRect(hit.Tray));
+        else if (hit == _pressed && hit.Part != Part.None) OnClick(hit, e.Button);
+        _pressed = default;
+        Invalidate();
+    }
+
+    private void OnClick(Hit hit, MouseButtons button)
+    {
+        switch (hit.Part)
+        {
+            case Part.Start:
+                if (button == MouseButtons.Right) Win.Tap(Native.VK_LWIN, (byte)'X');
+                else Win.Tap(Native.VK_LWIN);
+                break;
+            case Part.Group:
+                var g = hit.Group!;
+                if (button == MouseButtons.Left) ClickGroup(g);
+                else if (button == MouseButtons.Middle) Launch(g);
+                else if (button == MouseButtons.Right) ShowGroupMenu(g);
+                break;
+            case Part.Chevron:
+                ToggleFlyout();
+                break;
+            case Part.System:
+                Win.Tap(Native.VK_LWIN, (byte)'A');
+                break;
+            case Part.Clock:
+                Win.Tap(Native.VK_LWIN, Native.VK_N);
+                break;
+            case Part.Desktop:
+                Win.Tap(Native.VK_LWIN, (byte)'D');
+                break;
+        }
+    }
+
+    private void ToggleFlyout()
+    {
+        if (!_tray.Running)
+        {
+            TrayToggleRequested?.Invoke(); // Ersatz: Windows-Taskleiste kurz zeigen
+            return;
+        }
+        if (_flyout.Visible) _flyout.Hide();
+        else
+        {
+            _thumbs.HideNow();
+            _flyout.ShowAt(RectangleToScreen(_chevron) with { Y = Top, Height = 0 }, _s);
+            _popupTimer.Start();
+        }
+        Invalidate();
+    }
+
+    private void ClickGroup(Group g)
+    {
+        if (g.Windows.Count == 0)
+        {
+            Launch(g);
+            return;
+        }
+        if (g.Windows.Count == 1)
+        {
+            var h = g.Windows[0];
+            if (h == _lastForeground && !Native.IsIconic(h))
+            {
+                Native.ShowWindow(h, Native.SW_MINIMIZE);
+                _lastForeground = IntPtr.Zero;
+            }
+            else
+            {
+                Win.Activate(h);
+                _lastForeground = h;
+            }
+        }
+        else
+        {
+            int i = g.Windows.IndexOf(_lastForeground);
+            IntPtr next = i >= 0
+                ? g.Windows[(i + 1) % g.Windows.Count]
+                : _recent.FirstOrDefault(r => g.Windows.Contains(r));
+            if (next == IntPtr.Zero) next = g.Windows[0];
+            Win.Activate(next);
+            _lastForeground = next;
+        }
+        Invalidate();
+    }
+
+    private static void Launch(Group g)
+    {
+        try
+        {
+            string? target = g.Pin?.Launch
+                             ?? (g.Aumid != null ? Pins.AppsFolderPrefix + g.Aumid : g.ExePath);
+            if (target == null) return;
+            if (target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+                Process.Start("explorer.exe", target);
+            else
+                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+        }
+        catch { /* Start fehlgeschlagen */ }
+    }
+
+    private void ShowGroupMenu(Group g)
+    {
+        _thumbs.HideNow();
+        _menu.Items.Clear();
+
+        foreach (var h in g.Windows.Take(12))
+        {
+            var title = Win.Title(h);
+            if (title.Length > 60) title = title[..57] + "…";
+            var hwnd = h;
+            _menu.Items.Add(title, null, (_, _) => Win.Activate(hwnd));
+        }
+        if (g.Windows.Count > 0) _menu.Items.Add(new ToolStripSeparator());
+
+        var open = new ToolStripMenuItem(string.IsNullOrWhiteSpace(g.Name) ? "Neu öffnen" : g.Name, null, (_, _) => Launch(g));
+        open.Image = g.Icon;
+        _menu.Items.Add(open);
+
+        if (g.Pin != null)
+            _menu.Items.Add("Von Taskleiste lösen", null, (_, _) => Unpin(g));
+        else if (g.ExePath != null || g.Aumid != null)
+            _menu.Items.Add("An Taskleiste anheften", null, (_, _) => PinGroup(g));
+
+        if (g.Windows.Count > 0)
+        {
+            var target = _recent.FirstOrDefault(r => g.Windows.Contains(r));
+            if (target == IntPtr.Zero) target = g.Windows[0];
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add("Links andocken", null, (_, _) => DockRequested?.Invoke(target, true));
+            _menu.Items.Add("Rechts andocken", null, (_, _) => DockRequested?.Invoke(target, false));
+            _menu.Items.Add(new ToolStripSeparator());
+            var windows = g.Windows.ToList();
+            _menu.Items.Add(windows.Count > 1 ? "Alle Fenster schließen" : "Fenster schließen", null, (_, _) =>
+            {
+                foreach (var h in windows) Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            });
+        }
+
+        _menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight);
+    }
+
+    private void PinGroup(Group g)
+    {
+        var path = g.Aumid != null ? Pins.AppsFolderPrefix + g.Aumid : g.ExePath;
+        if (path == null) return;
+        var cfg = _cfg();
+        if (!cfg.ExtraPins.Any(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase)))
+            cfg.ExtraPins.Add(new PinEntry { Path = path, Name = g.Name });
+        PinsChanged?.Invoke();
+        ReloadPins();
+        RefreshWindows();
+    }
+
+    private void Unpin(Group g)
+    {
+        if (g.Pin == null) return;
+        var cfg = _cfg();
+        if (g.Pin.FromWindows)
+        {
+            if (!cfg.HiddenPins.Contains(g.Pin.Id, StringComparer.OrdinalIgnoreCase)) cfg.HiddenPins.Add(g.Pin.Id);
+        }
+        else
+        {
+            cfg.ExtraPins.RemoveAll(p => string.Equals(p.Path, g.Pin.Id, StringComparison.OrdinalIgnoreCase));
+        }
+        PinsChanged?.Invoke();
+        ReloadPins();
+        RefreshWindows();
+    }
+
+    // ---------------- Vorschaubilder / Flyout ----------------
+
+    private void OnPopupTimer()
+    {
+        var p = Cursor.Position;
+
+        if (_flyout.Visible)
+        {
+            bool down = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
+            if (down && !_flyout.Bounds.Contains(p) && !RectangleToScreen(_chevron).Contains(p))
+            {
+                _flyout.Hide();
+                Invalidate();
+            }
+        }
+
+        if (_thumbs.Visible && _thumbs.Bounds.Contains(p))
+        {
+            _leaveSince = null;
+            return;
+        }
+
+        var local = PointToClient(p);
+        var hit = ClientRectangle.Contains(local) ? HitTest(local) : default;
+        if (hit.Group is { Windows.Count: > 0 } g && !_flyout.Visible && _pressed.Part == Part.None && !_menu.Visible)
+        {
+            _leaveSince = null;
+            if (_thumbs.Visible && ReferenceEquals(_thumbs.Group, g)) return;
+            if (_thumbs.Visible || (ReferenceEquals(_hoverCandidate, g) && (DateTime.UtcNow - _hoverSince).TotalMilliseconds >= 450))
+            {
+                var anchor = RectangleToScreen(g.Bounds) with { Y = Top, Height = 0 };
+                _thumbs.ShowFor(g, g.Windows, g.Icon, anchor, Bounds, _s);
+            }
+            else if (!ReferenceEquals(_hoverCandidate, g))
+            {
+                _hoverCandidate = g;
+                _hoverSince = DateTime.UtcNow;
+            }
+            return;
+        }
+
+        _hoverCandidate = null;
+        if (_thumbs.Visible)
+        {
+            _leaveSince ??= DateTime.UtcNow;
+            if ((DateTime.UtcNow - _leaveSince.Value).TotalMilliseconds > 300) _thumbs.HideNow();
+        }
+        if (!_thumbs.Visible && !_flyout.Visible && _hoverCandidate == null) _popupTimer.Stop();
     }
 
     // ---------------- Nachrichten ----------------
@@ -352,16 +822,14 @@ internal sealed class SplitTaskbar : Form
             return;
         }
         if (_taskbarCreatedMsg != 0 && m.Msg == (int)_taskbarCreatedMsg)
-        {
             ExplorerRestarted?.Invoke();
-        }
         base.WndProc(ref m);
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        LayoutWindowButtons();
+        Relayout();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

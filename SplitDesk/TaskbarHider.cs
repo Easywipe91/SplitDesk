@@ -16,9 +16,18 @@ internal sealed class TaskbarHider
     public bool IsActive => _active;
     public bool TemporarilyShown => _tempShown;
 
+    /// <summary>Taskleiste von Explorer (nicht das Tray-Fenster von SplitDesk selbst).</summary>
+    private static IntPtr ExplorerTray()
+    {
+        var h = IntPtr.Zero;
+        while ((h = Native.FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero)
+            if (!Win.IsOwnProcess(h)) return h;
+        return IntPtr.Zero;
+    }
+
     private static IEnumerable<IntPtr> TrayWindows()
     {
-        var main = Native.FindWindow("Shell_TrayWnd", null);
+        var main = ExplorerTray();
         if (main != IntPtr.Zero) yield return main;
         var sec = IntPtr.Zero;
         while ((sec = Native.FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
@@ -28,7 +37,7 @@ internal sealed class TaskbarHider
     private static Native.APPBARDATA BarData() => new()
     {
         cbSize = Marshal.SizeOf<Native.APPBARDATA>(),
-        hWnd = Native.FindWindow("Shell_TrayWnd", null),
+        hWnd = ExplorerTray(),
     };
 
     private static bool GetAutoHide()

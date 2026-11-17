@@ -1,0 +1,341 @@
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+using Microsoft.Win32;
+
+namespace SplitDesk;
+
+/// <summary>Shell-Funktionen: hochwertige Icons, App-IDs (Store-Apps), Verknüpfungen, Pins.</summary>
+internal static class WinShell
+{
+    // ---------------- Icons über IShellItemImageFactory ----------------
+
+    [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemImageFactory
+    {
+        [PreserveSig] int GetImage(Native.SIZE size, int flags, out IntPtr phbm);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void SHCreateItemFromParsingName(string path, IntPtr pbc,
+        [MarshalAs(UnmanagedType.LPStruct)] Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory factory);
+
+    private const int SIIGBF_BIGGERSIZEOK = 0x1;
+    private const int SIIGBF_ICONONLY = 0x4;
+
+    /// <summary>Icon für Datei, Verknüpfung, Exe oder "shell:AppsFolder\AUMID".</summary>
+    public static Bitmap? ShellIcon(string parsingName, int size)
+    {
+        IShellItemImageFactory? factory = null;
+        try
+        {
+            SHCreateItemFromParsingName(parsingName, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out factory);
+            if (factory.GetImage(new Native.SIZE { cx = size, cy = size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, out var hbm) != 0
+                || hbm == IntPtr.Zero)
+                return null;
+            try { return FromHBitmap(hbm, size); }
+            finally { Native.DeleteObject(hbm); }
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (factory != null) Marshal.ReleaseComObject(factory);
+        }
+    }
+
+    /// <summary>HBITMAP mit Alphakanal in eine Bitmap umwandeln.</summary>
+    private static Bitmap FromHBitmap(IntPtr hbm, int size)
+    {
+        using var bmp = Image.FromHbitmap(hbm);
+        Bitmap result;
+        if (Image.GetPixelFormatSize(bmp.PixelFormat) < 32)
+        {
+            result = new Bitmap(bmp);
+        }
+        else
+        {
+            var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
+            var data = bmp.LockBits(rect, ImageLockMode.ReadOnly, bmp.PixelFormat);
+            try
+            {
+                // Hat das Bild überhaupt Alpha? Sonst wäre es komplett durchsichtig.
+                var bytes = new byte[data.Stride * data.Height];
+                Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+                bool hasAlpha = false;
+                for (int i = 3; i < bytes.Length; i += 4)
+                    if (bytes[i] != 0) { hasAlpha = true; break; }
+
+                if (hasAlpha)
+                {
+                    using var wrapped = new Bitmap(data.Width, data.Height, data.Stride, PixelFormat.Format32bppPArgb, data.Scan0);
+                    result = new Bitmap(wrapped);
+                }
+                else
+                {
+                    result = new Bitmap(bmp);
+                }
+            }
+            finally
+            {
+                bmp.UnlockBits(data);
+            }
+        }
+
+        if (result.Width == size && result.Height == size) return result;
+        var scaled = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(scaled))
+        {
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(result, 0, 0, size, size);
+        }
+        result.Dispose();
+        return scaled;
+    }
+
+    /// <summary>Fenster-Icon über WM_GETICON / Klassen-Icon.</summary>
+    public static Bitmap? WindowIcon(IntPtr h, int size)
+    {
+        try
+        {
+            IntPtr hIcon = IntPtr.Zero;
+            foreach (int type in new[] { Native.ICON_BIG, Native.ICON_SMALL2, Native.ICON_SMALL })
+            {
+                Native.SendMessageTimeout(h, Native.WM_GETICON, new IntPtr(type), IntPtr.Zero,
+                    Native.SMTO_ABORTIFHUNG, 50, out hIcon);
+                if (hIcon != IntPtr.Zero) break;
+            }
+            if (hIcon == IntPtr.Zero) hIcon = Native.GetClassLongPtr(h, Native.GCLP_HICON);
+            if (hIcon == IntPtr.Zero) hIcon = Native.GetClassLongPtr(h, Native.GCLP_HICONSM);
+            if (hIcon == IntPtr.Zero) return null;
+
+            using var ico = Icon.FromHandle(hIcon);
+            using var bmp = ico.ToBitmap();
+            var scaled = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(scaled);
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(bmp, 0, 0, size, size);
+            return scaled;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // ---------------- App-ID (für Store-Apps) ----------------
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PROPERTYKEY
+    {
+        public Guid fmtid;
+        public uint pid;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PROPVARIANT
+    {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr ptr;
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        [PreserveSig] int GetCount(out uint count);
+        [PreserveSig] int GetAt(uint index, out PROPERTYKEY key);
+        [PreserveSig] int GetValue(ref PROPERTYKEY key, out PROPVARIANT value);
+        [PreserveSig] int SetValue(ref PROPERTYKEY key, ref PROPVARIANT value);
+        [PreserveSig] int Commit();
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+
+    [DllImport("ole32.dll")] private static extern int PropVariantClear(ref PROPVARIANT pv);
+
+    public static string? GetAumid(IntPtr hwnd)
+    {
+        try
+        {
+            var iid = typeof(IPropertyStore).GUID;
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out var store) != 0 || store == null) return null;
+            try
+            {
+                var key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+                if (store.GetValue(ref key, out var pv) != 0) return null;
+                try
+                {
+                    return pv.vt == 31 /* VT_LPWSTR */ ? Marshal.PtrToStringUni(pv.ptr) : null;
+                }
+                finally
+                {
+                    PropVariantClear(ref pv);
+                }
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(store);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // ---------------- Verknüpfungen ----------------
+
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class CShellLink { }
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int cch, IntPtr pfd, uint flags);
+        void GetIDList(out IntPtr ppidl);
+        void SetIDList(IntPtr pidl);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int cch);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int cch);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int cch);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out short hotkey);
+        void SetHotkey(short hotkey);
+        void GetShowCmd(out int showCmd);
+        void SetShowCmd(int showCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int cch, out int index);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, int reserved);
+        void Resolve(IntPtr hwnd, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+    }
+
+    public static (string? target, string args) ResolveLnk(string lnk)
+    {
+        object? obj = null;
+        try
+        {
+            obj = new CShellLink();
+            ((IPersistFile)obj).Load(lnk, 0);
+            var link = (IShellLinkW)obj;
+            var sb = new StringBuilder(1024);
+            link.GetPath(sb, sb.Capacity, IntPtr.Zero, 0);
+            var args = new StringBuilder(2048);
+            link.GetArguments(args, args.Capacity);
+            var target = sb.ToString();
+            return (target.Length > 0 ? target : null, args.ToString());
+        }
+        catch
+        {
+            return (null, "");
+        }
+        finally
+        {
+            if (obj != null) Marshal.ReleaseComObject(obj);
+        }
+    }
+}
+
+/// <summary>Ein angeheftetes Programm (aus Windows oder eigenes).</summary>
+internal sealed class PinInfo
+{
+    public string Id = "";         // Verknüpfungspfad bzw. Eintrag in ExtraPins
+    public string Key = "";        // Gruppenschlüssel (Exe-Pfad, "aumid:..." oder "lnk:...")
+    public string Launch = "";
+    public string IconSource = "";
+    public string Name = "";
+    public bool FromWindows;
+}
+
+internal static class Pins
+{
+    public static string WindowsPinFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+
+    public const string AppsFolderPrefix = @"shell:AppsFolder\";
+
+    public static List<PinInfo> Load(AppConfig cfg)
+    {
+        var list = new List<PinInfo>();
+        var hidden = new HashSet<string>(cfg.HiddenPins, StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            if (Directory.Exists(WindowsPinFolder))
+            {
+                foreach (var lnk in OrderLikeWindows(Directory.GetFiles(WindowsPinFolder, "*.lnk").ToList()))
+                {
+                    if (hidden.Contains(lnk)) continue;
+                    var (target, args) = WinShell.ResolveLnk(lnk);
+                    string key = !string.IsNullOrEmpty(target) && string.IsNullOrWhiteSpace(args)
+                        ? target.ToLowerInvariant()
+                        : "lnk:" + lnk.ToLowerInvariant();
+                    list.Add(new PinInfo
+                    {
+                        Id = lnk,
+                        Key = key,
+                        Launch = lnk,
+                        IconSource = lnk,
+                        Name = Path.GetFileNameWithoutExtension(lnk),
+                        FromWindows = true,
+                    });
+                }
+            }
+        }
+        catch { /* Ordner nicht lesbar */ }
+
+        foreach (var e in cfg.ExtraPins)
+        {
+            if (string.IsNullOrWhiteSpace(e.Path)) continue;
+            bool app = e.Path.StartsWith(AppsFolderPrefix, StringComparison.OrdinalIgnoreCase);
+            list.Add(new PinInfo
+            {
+                Id = e.Path,
+                Key = app ? "aumid:" + e.Path[AppsFolderPrefix.Length..].ToLowerInvariant() : e.Path.ToLowerInvariant(),
+                Launch = e.Path,
+                IconSource = e.Path,
+                Name = string.IsNullOrWhiteSpace(e.Name) ? Path.GetFileNameWithoutExtension(e.Path) : e.Name,
+                FromWindows = false,
+            });
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Reihenfolge wie in der Windows-Taskleiste: Windows speichert sie binär unter Taskband\Favorites.
+    /// Die Dateinamen stehen dort als Text drin – ihre Position ergibt die Reihenfolge.
+    /// </summary>
+    private static List<string> OrderLikeWindows(List<string> files)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
+            if (k?.GetValue("Favorites") is byte[] blob && blob.Length > 2)
+            {
+                var even = Encoding.Unicode.GetString(blob);
+                var odd = Encoding.Unicode.GetString(blob, 1, blob.Length - 1);
+                int Pos(string f)
+                {
+                    var name = Path.GetFileName(f);
+                    int a = even.IndexOf(name, StringComparison.OrdinalIgnoreCase);
+                    int b = odd.IndexOf(name, StringComparison.OrdinalIgnoreCase);
+                    if (a < 0 && b < 0) return int.MaxValue;
+                    if (a < 0) return b * 2 + 1;
+                    if (b < 0) return a * 2;
+                    return Math.Min(a * 2, b * 2 + 1);
+                }
+                return files.OrderBy(Pos).ThenBy(File.GetCreationTimeUtc).ToList();
+            }
+        }
+        catch { }
+        return files.OrderBy(File.GetCreationTimeUtc).ToList();
+    }
+}
