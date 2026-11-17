@@ -133,7 +133,7 @@ internal sealed class TrayHost : IDisposable
     };
 
     private static void Place(MsNotifyIcon icon, Rectangle screen) =>
-        icon.Placement = new System.Windows.Rect(screen.X, screen.Y, screen.Width, screen.Height);
+        icon.Placement = new ManagedShell.Interop.NativeMethods.Rect(screen.Left, screen.Top, screen.Right, screen.Bottom);
 
     public void MouseDown(MsNotifyIcon icon, MouseButtons b, Rectangle screen)
     {
