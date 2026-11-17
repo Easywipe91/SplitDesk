@@ -32,20 +32,89 @@ internal static class WinShell
         try
         {
             SHCreateItemFromParsingName(parsingName, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out factory);
-            if (factory.GetImage(new Native.SIZE { cx = size, cy = size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, out var hbm) != 0
-                || hbm == IntPtr.Zero)
+            int hr = factory.GetImage(new Native.SIZE { cx = size, cy = size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, out var hbm);
+            if (hr != 0 || hbm == IntPtr.Zero)
+            {
+                Log.Write($"ShellIcon: GetImage 0x{hr:X8} für {parsingName}");
                 return null;
+            }
             try { return FromHBitmap(hbm, size); }
             finally { Native.DeleteObject(hbm); }
         }
-        catch
+        catch (Exception ex)
         {
+            Log.Write($"ShellIcon: {ex.GetType().Name} {ex.Message} für {parsingName}");
             return null;
         }
         finally
         {
             if (factory != null) Marshal.ReleaseComObject(factory);
         }
+    }
+
+    // ---------------- Icons über SHGetFileInfo (Ersatzweg) ----------------
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEINFO
+    {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SHGetFileInfo(string path, uint attributes, ref SHFILEINFO info, uint size, uint flags);
+
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr hIcon);
+
+    /// <summary>Icon einer Datei/Verknüpfung über SHGetFileInfo (32 px, ohne Verknüpfungspfeil).</summary>
+    public static Bitmap? FileIcon(string path, int size)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var info = new SHFILEINFO();
+            const uint SHGFI_ICON = 0x100, SHGFI_LARGEICON = 0x0;
+            if (SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), SHGFI_ICON | SHGFI_LARGEICON) == IntPtr.Zero
+                || info.hIcon == IntPtr.Zero)
+                return ExtractIcon(path, size);
+            try
+            {
+                using var ico = Icon.FromHandle(info.hIcon);
+                return Scale(ico, size);
+            }
+            finally
+            {
+                DestroyIcon(info.hIcon);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"FileIcon: {ex.Message} für {path}");
+            return ExtractIcon(path, size);
+        }
+    }
+
+    private static Bitmap? ExtractIcon(string path, int size)
+    {
+        try
+        {
+            using var ico = Icon.ExtractAssociatedIcon(path);
+            return ico == null ? null : Scale(ico, size);
+        }
+        catch { return null; }
+    }
+
+    private static Bitmap Scale(Icon ico, int size)
+    {
+        using var bmp = ico.ToBitmap();
+        var scaled = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(scaled);
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+        g.DrawImage(bmp, 0, 0, size, size);
+        return scaled;
     }
 
     /// <summary>HBITMAP mit Alphakanal in eine Bitmap umwandeln.</summary>
@@ -250,6 +319,7 @@ internal sealed class PinInfo
     public string Key = "";        // Gruppenschlüssel (Exe-Pfad, "aumid:..." oder "lnk:...")
     public string Launch = "";
     public string IconSource = "";
+    public string? Target;
     public string Name = "";
     public bool FromWindows;
 }
@@ -284,6 +354,7 @@ internal static class Pins
                         Key = key,
                         Launch = lnk,
                         IconSource = lnk,
+                        Target = target,
                         Name = Path.GetFileNameWithoutExtension(lnk),
                         FromWindows = true,
                     });

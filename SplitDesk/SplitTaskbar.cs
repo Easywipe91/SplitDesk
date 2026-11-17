@@ -22,6 +22,7 @@ internal sealed class SplitTaskbar : Form
         public string Name = "";
         public Bitmap? Icon;
         public bool IconTried;
+        public DateTime IconRetryAt = DateTime.MaxValue;
         public readonly List<IntPtr> Windows = new();
         public Rectangle Bounds;
     }
@@ -286,7 +287,7 @@ internal sealed class SplitTaskbar : Form
                 }
             }
             if (g.Name.Length == 0) g.Name = AppName(g);
-            if (g.Icon == null && !g.IconTried) LoadIcon(g);
+            if (g.Icon == null && (!g.IconTried || DateTime.UtcNow >= g.IconRetryAt)) LoadIcon(g);
         }
 
         foreach (var og in old.Values)
@@ -336,10 +337,31 @@ internal sealed class SplitTaskbar : Form
     {
         g.IconTried = true;
         int size = _s >= 1.5f ? 48 : 32;
-        string? src = g.Pin?.IconSource
-                      ?? (g.Aumid != null ? Pins.AppsFolderPrefix + g.Aumid : g.ExePath);
-        if (src != null) g.Icon = WinShell.ShellIcon(src, size);
-        if (g.Icon == null && g.Windows.Count > 0) g.Icon = WinShell.WindowIcon(g.Windows[0], size);
+
+        // Mehrere Wege probieren – nicht jede Verknüpfung liefert über jeden Weg ein Icon
+        var sources = new List<string>();
+        if (g.Pin != null) sources.Add(g.Pin.IconSource);
+        if (g.Aumid != null) sources.Add(Pins.AppsFolderPrefix + g.Aumid);
+        if (g.Pin?.Target is { Length: > 0 } t) sources.Add(t);
+        if (g.ExePath != null) sources.Add(g.ExePath);
+
+        foreach (var src in sources.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            g.Icon = WinShell.ShellIcon(src, size);
+            if (g.Icon != null) return;
+        }
+        foreach (var src in sources.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (src.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) continue;
+            g.Icon = WinShell.FileIcon(src, size);
+            if (g.Icon != null) return;
+        }
+        if (g.Windows.Count > 0) g.Icon = WinShell.WindowIcon(g.Windows[0], size);
+        if (g.Icon == null)
+        {
+            Log.Write($"Kein Icon für {g.Name} ({string.Join(" | ", sources)})");
+            g.IconRetryAt = DateTime.UtcNow.AddSeconds(15);
+        }
     }
 
     // ---------------- Layout ----------------
@@ -444,8 +466,6 @@ internal sealed class SplitTaskbar : Form
     private void Draw(Graphics g)
     {
         using var white = new SolidBrush(Color.White);
-        using (var line = new SolidBrush(Color.FromArgb(28, 255, 255, 255)))
-            g.FillRectangle(line, 0, 0, ClientSize.Width, Math.Max(1, R(1)));
 
         // Start
         var startHit = new Hit(Part.Start);

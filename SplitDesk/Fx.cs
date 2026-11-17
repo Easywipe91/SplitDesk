@@ -55,6 +55,23 @@ internal static class Fx
         }
     }
 
+    public static void AccentOff(IntPtr hwnd)
+    {
+        var policy = new AccentPolicy { AccentState = 0 };
+        int size = Marshal.SizeOf<AccentPolicy>();
+        IntPtr p = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(policy, p, false);
+            var data = new WinCompAttrData { Attribute = WCA_ACCENT_POLICY, Data = p, SizeOfData = size };
+            SetWindowCompositionAttribute(hwnd, ref data);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(p);
+        }
+    }
+
     /// <summary>Dunkler Modus + abgerundete Ecken (Windows 11).</summary>
     public static void DarkRounded(IntPtr hwnd, bool rounded)
     {
