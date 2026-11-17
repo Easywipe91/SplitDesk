@@ -1,0 +1,93 @@
+using System.Text.Json;
+
+namespace SplitDesk;
+
+/// <summary>Einstellungen aus %APPDATA%\SplitDesk\config.json</summary>
+internal sealed class AppConfig
+{
+    /// <summary>Anteil der linken Hälfte an der Gesamtbreite (0.5 = genau mittig).</summary>
+    public double SplitRatio { get; set; } = 0.5;
+
+    /// <summary>"Left" oder "Right": auf welcher Hälfte die Taskleiste sitzt.</summary>
+    public string TaskbarSide { get; set; } = "Left";
+
+    /// <summary>"Left" oder "Right": auf welcher Hälfte Spiele laufen.</summary>
+    public string GameSide { get; set; } = "Left";
+
+    /// <summary>Höhe der eigenen Taskleiste bei 100 % Skalierung.</summary>
+    public int TaskbarHeight { get; set; } = 48;
+
+    /// <summary>Originale Windows-Taskleiste ausblenden.</summary>
+    public bool HideWindowsTaskbar { get; set; } = true;
+
+    /// <summary>"Maximieren" füllt nur die eigene Hälfte.</summary>
+    public bool InterceptMaximize { get; set; } = true;
+
+    /// <summary>Maus im Spiel auf die Spielhälfte begrenzen.</summary>
+    public bool ClipCursorInGames { get; set; } = true;
+
+    /// <summary>Exe-Namen der Spiele, z. B. "eldenring.exe". Mit Strg+Alt+G hinzufügen.</summary>
+    public List<string> Games { get; set; } = new();
+
+    /// <summary>Programme, deren Maximieren nicht angefasst wird.</summary>
+    public List<string> IgnoreMaximize { get; set; } = new();
+
+    public static string Dir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SplitDesk");
+
+    public static string FilePath => Path.Combine(Dir, "config.json");
+
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    public bool TaskbarOnLeft => !TaskbarSide.Equals("Right", StringComparison.OrdinalIgnoreCase);
+    public bool GamesOnLeft => !GameSide.Equals("Right", StringComparison.OrdinalIgnoreCase);
+
+    public static string Normalize(string exe)
+    {
+        var s = exe.Trim().ToLowerInvariant();
+        return s.EndsWith(".exe") ? s : s + ".exe";
+    }
+
+    public bool IsGame(string exe) =>
+        exe.Length > 0 && Games.Any(g => Normalize(g) == Normalize(exe));
+
+    public bool IsIgnored(string exe) =>
+        exe.Length > 0 && IgnoreMaximize.Any(g => Normalize(g) == Normalize(exe));
+
+    public static AppConfig Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), JsonOpts);
+                if (cfg != null) return cfg;
+            }
+        }
+        catch
+        {
+            // Kaputte Datei sichern statt überschreiben
+            try { File.Copy(FilePath, FilePath + ".kaputt", true); } catch { }
+        }
+
+        var fresh = new AppConfig();
+        fresh.Save();
+        return fresh;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOpts));
+        }
+        catch { /* best effort */ }
+    }
+}

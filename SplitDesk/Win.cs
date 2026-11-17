@@ -1,0 +1,152 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace SplitDesk;
+
+/// <summary>Hilfsfunktionen rund um Fenster und Prozesse.</summary>
+internal static class Win
+{
+    private static readonly Dictionary<IntPtr, string> ExeCache = new();
+    private static readonly uint OwnPid = (uint)Environment.ProcessId;
+
+    public static string Title(IntPtr h)
+    {
+        int n = Native.GetWindowTextLength(h);
+        if (n <= 0) return "";
+        var sb = new StringBuilder(n + 1);
+        Native.GetWindowText(h, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    public static string ClassName(IntPtr h)
+    {
+        var sb = new StringBuilder(256);
+        Native.GetClassName(h, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    public static long Style(IntPtr h) => Native.GetWindowLongPtr(h, Native.GWL_STYLE).ToInt64();
+    public static long ExStyle(IntPtr h) => Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE).ToInt64();
+
+    public static bool IsCloaked(IntPtr h) =>
+        Native.DwmGetWindowAttribute(h, Native.DWMWA_CLOAKED, out int v, sizeof(int)) == 0 && v != 0;
+
+    public static Rectangle Rect(IntPtr h)
+    {
+        Native.GetWindowRect(h, out var r);
+        return r.ToRectangle();
+    }
+
+    /// <summary>Sichtbarer Rahmen ohne die unsichtbaren Resize-Ränder von Windows 10/11.</summary>
+    public static Rectangle VisibleRect(IntPtr h)
+    {
+        if (Native.DwmGetWindowAttribute(h, Native.DWMWA_EXTENDED_FRAME_BOUNDS, out Native.RECT r,
+                Marshal.SizeOf<Native.RECT>()) == 0)
+            return r.ToRectangle();
+        return Rect(h);
+    }
+
+    public static uint Pid(IntPtr h)
+    {
+        Native.GetWindowThreadProcessId(h, out uint pid);
+        return pid;
+    }
+
+    public static bool IsOwnProcess(IntPtr h) => Pid(h) == OwnPid;
+
+    public static string? ProcessPath(uint pid)
+    {
+        var hp = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hp == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new StringBuilder(1024);
+            uint size = (uint)sb.Capacity;
+            return Native.QueryFullProcessImageName(hp, 0, sb, ref size) ? sb.ToString() : null;
+        }
+        finally
+        {
+            Native.CloseHandle(hp);
+        }
+    }
+
+    /// <summary>Exe-Name in Kleinbuchstaben, z. B. "eldenring.exe".</summary>
+    public static string ExeName(IntPtr h)
+    {
+        if (ExeCache.TryGetValue(h, out var cached)) return cached;
+        uint pid = Pid(h);
+        string exe = "";
+        var path = ProcessPath(pid);
+        if (path != null)
+        {
+            exe = Path.GetFileName(path);
+        }
+        else
+        {
+            try { exe = Process.GetProcessById((int)pid).ProcessName + ".exe"; } catch { /* Prozess weg */ }
+        }
+        exe = exe.ToLowerInvariant();
+        if (exe.Length > 0) ExeCache[h] = exe;
+        return exe;
+    }
+
+    public static void PruneCache()
+    {
+        foreach (var h in ExeCache.Keys.Where(k => !Native.IsWindow(k)).ToList())
+            ExeCache.Remove(h);
+    }
+
+    private static readonly HashSet<string> ShellClasses = new()
+    {
+        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"
+    };
+
+    public static bool IsShellWindow(IntPtr h) => ShellClasses.Contains(ClassName(h));
+
+    /// <summary>Fenster, die in eine Taskleiste gehören (ähnlich Alt+Tab).</summary>
+    public static bool IsAppWindow(IntPtr h)
+    {
+        if (!Native.IsWindowVisible(h)) return false;
+        long ex = ExStyle(h);
+        bool appWindow = (ex & Native.WS_EX_APPWINDOW) != 0;
+        if (Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero && !appWindow) return false;
+        if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && !appWindow) return false;
+        if (Native.GetWindowTextLength(h) == 0) return false;
+        if (IsCloaked(h)) return false;
+        if (IsShellWindow(h)) return false;
+        if (IsOwnProcess(h)) return false;
+        return true;
+    }
+
+    /// <summary>Positioniert ein Fenster so, dass sein sichtbarer Rahmen genau "target" füllt.</summary>
+    public static void SnapTo(IntPtr h, Rectangle target)
+    {
+        var wr = Rect(h);
+        var fr = VisibleRect(h);
+        int l = fr.Left - wr.Left, t = fr.Top - wr.Top, r = wr.Right - fr.Right, b = wr.Bottom - fr.Bottom;
+        Native.SetWindowPos(h, IntPtr.Zero,
+            target.Left - l, target.Top - t,
+            target.Width + l + r, target.Height + t + b,
+            Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER);
+    }
+
+    public static void Activate(IntPtr h)
+    {
+        if (Native.IsIconic(h)) Native.ShowWindow(h, Native.SW_RESTORE);
+        Native.SetForegroundWindow(h);
+    }
+
+    /// <summary>Drückt die Tasten nacheinander und lässt sie in umgekehrter Reihenfolge los.</summary>
+    public static void Tap(params byte[] keys)
+    {
+        foreach (var k in keys) Native.keybd_event(k, 0, 0, UIntPtr.Zero);
+        foreach (var k in Enumerable.Reverse(keys)) Native.keybd_event(k, 0, Native.KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
+
+    public static Point Center(Rectangle r) => new(r.Left + r.Width / 2, r.Top + r.Height / 2);
+
+    public static bool Near(Rectangle a, Rectangle b, int tol) =>
+        Math.Abs(a.Left - b.Left) <= tol && Math.Abs(a.Top - b.Top) <= tol &&
+        Math.Abs(a.Right - b.Right) <= tol && Math.Abs(a.Bottom - b.Bottom) <= tol;
+}

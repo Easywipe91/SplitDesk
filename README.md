@@ -1,0 +1,67 @@
+# SplitDesk
+
+Teilt einen Ultrawide-Monitor per Software in zwei Hälften – über **ein** Kabel, damit HDR, 240 Hz, VRR usw. erhalten bleiben.
+
+- **Maximieren** füllt nur die Hälfte, auf der das Fenster liegt (nochmal maximieren = zurück)
+- **Eigene Taskleiste** nur auf einer Hälfte (Standard: links), Windows-Taskleiste wird ausgeblendet
+- **Spiele** laufen randlos auf der linken Hälfte, die Taskleiste liegt dabei *hinter* dem Spiel
+- Maus bleibt im Spiel auf dessen Hälfte
+
+## Bauen
+
+**Variante A – GitHub (ohne lokale Installation):** Repo pushen → Actions → Lauf „build“ → Artefakt `SplitDesk` herunterladen.
+
+**Variante B – lokal:** [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) installieren, dann:
+
+```
+dotnet publish SplitDesk/SplitDesk.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out
+```
+
+Ergebnis: `out\SplitDesk.exe` (braucht die .NET 8 Desktop Runtime).
+
+## Einrichtung
+
+1. Monitor auf **ein Kabel** und normalen Modus (kein PBP) zurückstellen, 5120×1440.
+2. Windows: *Einstellungen → System → Anzeige → Grafik → Standardgrafikeinstellungen* → **„Optimierungen für Spiele im Fenstermodus“** an (wichtig für HDR/VRR im randlosen Modus).
+3. `SplitDesk.exe` starten (Tray-Symbol mit zwei Rechtecken). Autostart über das Tray-Menü.
+4. Spiel starten, im Spiel **Fenstermodus/Randlos mit 2560×1440** wählen, dann **Strg+Alt+G** drücken → Spiel wird dauerhaft gemerkt.
+
+## Hotkeys
+
+| Taste | Aktion |
+|---|---|
+| Strg+Alt+← / → | Aktives Fenster auf linke/rechte Hälfte |
+| Strg+Alt+↑ | Auf Hälfte maximieren / zurück |
+| Strg+Alt+↓ | Ursprüngliche Größe |
+| Strg+Alt+G | Aktives Programm als Spiel an/aus |
+| Strg+Alt+C | Maus im Spiel festhalten an/aus |
+
+Taskleiste: Klick = aktivieren/minimieren, Mittelklick = schließen, Rechtsklick = andocken/schließen. `˄` zeigt kurz die Windows-Taskleiste (für Tray-Symbole). Klick auf die Uhr = Kalender/Benachrichtigungen.
+
+## Konfiguration
+
+`%APPDATA%\SplitDesk\config.json` (Tray-Menü → „Konfiguration öffnen“, danach „neu laden“):
+
+```json
+{
+  "SplitRatio": 0.5,
+  "TaskbarSide": "Left",
+  "GameSide": "Left",
+  "TaskbarHeight": 48,
+  "HideWindowsTaskbar": true,
+  "InterceptMaximize": true,
+  "ClipCursorInGames": true,
+  "Games": [ "eldenring.exe" ],
+  "IgnoreMaximize": [ ]
+}
+```
+
+## Notfall
+
+Falls SplitDesk abstürzt und die Taskleiste weg bleibt: `Win+R` → `SplitDesk.exe --restore` (oder Explorer im Task-Manager neu starten).
+
+## Grenzen
+
+- Spiele im **exklusiven** Vollbild belegen immer den ganzen Monitor – im Spiel randlos/Fenster wählen.
+- Manche Spiele bieten HDR nur im exklusiven Vollbild an; das kann kein externes Tool ändern.
+- Windows-eigenes Snap (Win+←/→) kennt die Taskleiste nicht – lieber Strg+Alt+Pfeile nutzen.
