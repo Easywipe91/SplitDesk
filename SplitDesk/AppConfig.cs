@@ -5,6 +5,9 @@ namespace SplitDesk;
 /// <summary>Einstellungen aus %APPDATA%\SplitDesk\config.json</summary>
 internal sealed class AppConfig
 {
+    /// <summary>Interne Version, für Anpassungen alter Konfigurationen.</summary>
+    public int ConfigVersion { get; set; }
+
     /// <summary>Anteil der linken Hälfte an der Gesamtbreite (0.5 = genau mittig).</summary>
     public double SplitRatio { get; set; } = 0.5;
 
@@ -18,13 +21,13 @@ internal sealed class AppConfig
     public int TaskbarHeight { get; set; } = 48;
 
     /// <summary>Originale Windows-Taskleiste ausblenden.</summary>
-    public bool HideWindowsTaskbar { get; set; } = true;
+    public bool HideWindowsTaskbar { get; set; } = false;
 
     /// <summary>"Maximieren" füllt nur die eigene Hälfte.</summary>
     public bool InterceptMaximize { get; set; } = true;
 
     /// <summary>Maus im Spiel auf die Spielhälfte begrenzen.</summary>
-    public bool ClipCursorInGames { get; set; } = true;
+    public bool ClipCursorInGames { get; set; } = false;
 
     /// <summary>Exe-Namen der Spiele, z. B. "eldenring.exe". Mit Strg+Alt+G hinzufügen.</summary>
     public List<string> Games { get; set; } = new();
@@ -67,7 +70,18 @@ internal sealed class AppConfig
             if (File.Exists(FilePath))
             {
                 var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), JsonOpts);
-                if (cfg != null) return cfg;
+                if (cfg != null)
+                {
+                    if (cfg.ConfigVersion < 2)
+                    {
+                        // v0.2: Original-Taskleiste und freie Maus als Standard
+                        cfg.HideWindowsTaskbar = false;
+                        cfg.ClipCursorInGames = false;
+                        cfg.ConfigVersion = 2;
+                        cfg.Save();
+                    }
+                    return cfg;
+                }
             }
         }
         catch
@@ -76,7 +90,7 @@ internal sealed class AppConfig
             try { File.Copy(FilePath, FilePath + ".kaputt", true); } catch { }
         }
 
-        var fresh = new AppConfig();
+        var fresh = new AppConfig { ConfigVersion = 2 };
         fresh.Save();
         return fresh;
     }

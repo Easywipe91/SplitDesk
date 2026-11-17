@@ -19,6 +19,23 @@ internal sealed class Layout
         var left = Rectangle.FromLTRB(mon.Left, mon.Top, split, mon.Bottom);
         var right = Rectangle.FromLTRB(split, mon.Top, mon.Right, mon.Bottom);
 
+        if (!cfg.HideWindowsTaskbar)
+        {
+            // Original-Taskleiste: Arbeitsbereich von Windows verwenden (ohne Taskleiste)
+            var work = Screen.PrimaryScreen!.WorkingArea;
+            return new Layout
+            {
+                Monitor = mon,
+                SplitX = split,
+                LeftZone = left,
+                RightZone = right,
+                LeftWork = Rectangle.Intersect(left, work),
+                RightWork = Rectangle.Intersect(right, work),
+                Taskbar = Rectangle.Empty,
+                GameZone = cfg.GamesOnLeft ? left : right,
+            };
+        }
+
         var tbZone = cfg.TaskbarOnLeft ? left : right;
         var taskbar = Rectangle.FromLTRB(tbZone.Left, tbZone.Bottom - taskbarHeightPx, tbZone.Right, tbZone.Bottom);
         Rectangle Shrink(Rectangle z) => Rectangle.FromLTRB(z.Left, z.Top, z.Right, z.Bottom - taskbarHeightPx);

@@ -40,11 +40,7 @@ internal sealed class TrayApp : ApplicationContext
         _bar.ExplorerRestarted += () => { if (_cfg.HideWindowsTaskbar) _hider.Activate(_layout.Monitor); };
         _bar.DockRequested += (h, left) => _zones.DockWindow(h, left);
 
-        _bar.ApplyBounds(_layout.Taskbar);
-        _bar.Show();
-        _bar.RefreshWindows();
-
-        if (_cfg.HideWindowsTaskbar) _hider.Activate(_layout.Monitor);
+        ApplyTaskbarMode();
 
         _autostartItem = new ToolStripMenuItem("Mit Windows starten") { Checked = IsAutostart() };
         _autostartItem.Click += (_, _) => ToggleAutostart();
@@ -82,8 +78,11 @@ internal sealed class TrayApp : ApplicationContext
         {
             _hider.Enforce();
             _games.Tick();
-            _bar.RefreshWindows();
-            _bar.UpdateClock();
+            if (_bar.Visible)
+            {
+                _bar.RefreshWindows();
+                _bar.UpdateClock();
+            }
             _zones.Prune();
             Win.PruneCache();
         }
@@ -96,10 +95,25 @@ internal sealed class TrayApp : ApplicationContext
     private void ApplyNewLayout()
     {
         _layout = ComputeLayout();
-        _bar.ApplyBounds(_layout.Taskbar);
-        if (_cfg.HideWindowsTaskbar) _hider.Activate(_layout.Monitor);
-        else _hider.Restore();
+        ApplyTaskbarMode();
         _zones.Relayout();
+    }
+
+    /// <summary>Eigene Leiste + Windows-Leiste ausblenden, oder nur Original-Taskleiste.</summary>
+    private void ApplyTaskbarMode()
+    {
+        if (_cfg.HideWindowsTaskbar)
+        {
+            _hider.Activate(_layout.Monitor);
+            _bar.ApplyBounds(_layout.Taskbar);
+            _bar.Show();
+            _bar.RefreshWindows();
+        }
+        else
+        {
+            _hider.Restore();
+            _bar.Hide(); // Fenster bleibt für Hotkeys erhalten
+        }
     }
 
     private void OnDisplayChanged(object? sender, EventArgs e)
@@ -187,7 +201,25 @@ internal sealed class TrayApp : ApplicationContext
             ApplyNewLayout();
             Balloon("SplitDesk", "Konfiguration neu geladen");
         });
-        menu.Items.Add("Windows-Taskleiste kurz zeigen", null, (_, _) => _hider.SetTemporarilyShown(true));
+        var ownBar = new ToolStripMenuItem("Eigene Taskleiste (Windows-Taskleiste ausblenden)") { Checked = _cfg.HideWindowsTaskbar };
+        ownBar.Click += (_, _) =>
+        {
+            _cfg.HideWindowsTaskbar = !_cfg.HideWindowsTaskbar;
+            ownBar.Checked = _cfg.HideWindowsTaskbar;
+            _cfg.Save();
+            ApplyNewLayout();
+        };
+        menu.Items.Add(ownBar);
+
+        var clip = new ToolStripMenuItem("Maus im Spiel festhalten") { Checked = _cfg.ClipCursorInGames };
+        clip.Click += (_, _) =>
+        {
+            _cfg.ClipCursorInGames = !_cfg.ClipCursorInGames;
+            clip.Checked = _cfg.ClipCursorInGames;
+            _cfg.Save();
+            if (!_cfg.ClipCursorInGames) _games.ReleaseCursor();
+        };
+        menu.Items.Add(clip);
         menu.Items.Add(_autostartItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Hotkeys anzeigen", null, (_, _) => MessageBox.Show(

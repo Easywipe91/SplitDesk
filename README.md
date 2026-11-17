@@ -3,9 +3,9 @@
 Teilt einen Ultrawide-Monitor per Software in zwei Hälften – über **ein** Kabel, damit HDR, 240 Hz, VRR usw. erhalten bleiben.
 
 - **Maximieren** füllt nur die Hälfte, auf der das Fenster liegt (nochmal maximieren = zurück)
-- **Eigene Taskleiste** nur auf einer Hälfte (Standard: links), Windows-Taskleiste wird ausgeblendet
 - **Spiele** laufen randlos auf der linken Hälfte, die Taskleiste liegt dabei *hinter* dem Spiel
-- Maus bleibt im Spiel auf dessen Hälfte
+- Standard: **Original-Windows-Taskleiste**. Optional eigene Taskleiste nur auf einer Hälfte (Tray-Menü)
+- Optional: Maus im Spiel auf dessen Hälfte festhalten (Tray-Menü, Standard aus)
 
 ## Bauen
 
@@ -48,9 +48,9 @@ Taskleiste: Klick = aktivieren/minimieren, Mittelklick = schließen, Rechtsklick
   "TaskbarSide": "Left",
   "GameSide": "Left",
   "TaskbarHeight": 48,
-  "HideWindowsTaskbar": true,
+  "HideWindowsTaskbar": false,
   "InterceptMaximize": true,
-  "ClipCursorInGames": true,
+  "ClipCursorInGames": false,
   "Games": [ "eldenring.exe" ],
   "IgnoreMaximize": [ ]
 }
