@@ -634,7 +634,11 @@ internal sealed class SplitTaskbar : Form
         {
             case Part.Start:
                 if (button == MouseButtons.Right) Win.Tap(Native.VK_LWIN, (byte)'X');
-                else Win.Tap(Native.VK_LWIN);
+                else
+                {
+                    Win.Tap(Native.VK_LWIN);
+                    MoveStartMenuSoon();
+                }
                 break;
             case Part.Group:
                 var g = hit.Group!;
@@ -655,6 +659,44 @@ internal sealed class SplitTaskbar : Form
                 Win.Tap(Native.VK_LWIN, (byte)'D');
                 break;
         }
+    }
+
+    /// <summary>
+    /// Startmenü von Open-Shell / Classic Shell direkt über den eigenen Startknopf schieben.
+    /// (Das Windows-11-Startmenü lässt sich nicht verschieben.)
+    /// </summary>
+    private void MoveStartMenuSoon()
+    {
+        var anchor = RectangleToScreen(_start);
+        var clamp = Bounds;
+        int barTop = Top, ticks = 0, stable = 0;
+        var timer = new System.Windows.Forms.Timer { Interval = 15 };
+        timer.Tick += (_, _) =>
+        {
+            if (++ticks > 60 || stable > 8)
+            {
+                timer.Stop();
+                timer.Dispose();
+                return;
+            }
+            var menus = new List<IntPtr>();
+            Native.EnumWindows((h, _) =>
+            {
+                if (Native.IsWindowVisible(h) && Win.ClassName(h).Contains("CMenuContainer", StringComparison.OrdinalIgnoreCase))
+                    menus.Add(h);
+                return true;
+            }, IntPtr.Zero);
+            if (menus.Count != 1) return; // nur das Hauptmenü, keine Untermenüs anfassen
+
+            var r = Win.Rect(menus[0]);
+            int x = Math.Max(clamp.Left, Math.Min(anchor.Left, clamp.Right - r.Width));
+            int y = barTop - r.Height;
+            if (r.X == x && r.Y == y) { stable++; return; }
+            stable = 0;
+            Native.SetWindowPos(menus[0], IntPtr.Zero, x, y, 0, 0,
+                Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        };
+        timer.Start();
     }
 
     private void ToggleFlyout()
