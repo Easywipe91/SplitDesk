@@ -57,5 +57,33 @@ internal sealed class Layout
     }
 
     public Rectangle WorkFor(bool leftSide) => leftSide ? LeftWork : RightWork;
+
+    /// <summary>
+    /// Platz auf einer Hälfte: <see cref="SlotKind.Full"/> = ganze Hälfte,
+    /// <see cref="SlotKind.ColLeft"/>/<see cref="SlotKind.ColRight"/> = linke/rechte Spalte der Hälfte.
+    /// </summary>
+    public Rectangle Slot(bool leftHalf, SlotKind kind)
+    {
+        var w = WorkFor(leftHalf);
+        int lw = w.Width / 2;
+        return kind switch
+        {
+            SlotKind.ColLeft => new Rectangle(w.X, w.Y, lw, w.Height),
+            SlotKind.ColRight => new Rectangle(w.X + lw, w.Y, w.Width - lw, w.Height),
+            _ => w,
+        };
+    }
+
+    /// <summary>Welcher Platz passt zu diesem Rechteck? (null = keiner)</summary>
+    public (bool leftHalf, SlotKind kind)? SlotOf(Rectangle r)
+    {
+        foreach (var left in new[] { true, false })
+            foreach (var kind in new[] { SlotKind.Full, SlotKind.ColLeft, SlotKind.ColRight })
+                if (Slot(left, kind) == r) return (left, kind);
+        return null;
+    }
     public Rectangle WorkFor(Point p) => WorkFor(p.X < SplitX);
 }
+
+/// <summary>Art des Platzes auf einer Hälfte.</summary>
+internal enum SlotKind { Full, ColLeft, ColRight }

@@ -26,8 +26,15 @@ internal sealed class ZoneManager : IDisposable
     // Ziehen zum Andocken
     private readonly System.Windows.Forms.Timer _dragTimer = new() { Interval = 30 };
     private readonly SnapPreview _preview = new();
+    private readonly SnapPicker _picker = new();
+    private readonly SnapAssist _assist = new();
     private IntPtr _dragWin;
     private Rectangle? _dragTarget;
+
+    // Platz (Hälfte + ganze/linke/rechte Spalte) je angedocktem Fenster
+    private readonly Dictionary<IntPtr, (bool left, SlotKind kind)> _slotOf = new();
+
+    private static float Scale => Math.Max(1f, Native.GetDpiForSystem() / 96f);
     private readonly Dictionary<IntPtr, (Rectangle zone, DateTime at)> _dropTarget = new();
 
     // Programm-Regeln (immer auf einer Hälfte öffnen)
@@ -244,30 +251,68 @@ internal sealed class ZoneManager : IDisposable
     public bool CanHandleWinArrow() => _cfg().WinArrowKeys && ForegroundCandidate() != IntPtr.Zero;
 
     /// <summary>
-    /// Win+← / Win+→: auf die Hälfte · Win+↑: auf der aktuellen Hälfte maximieren ·
-    /// Win+↓: angedockt → ursprüngliche Größe, sonst minimieren.
+    /// Wie Windows mit zwei Monitoren – jede Hälfte ist ein "Monitor" mit zwei Spalten:
+    /// Win+←/→: in die linke/rechte Spalte, weiter zur Nachbarhälfte bzw. zurück in die Ursprungsgröße ·
+    /// Win+↑: ganze Hälfte · Win+↓: Ursprungsgröße bzw. minimieren · Win+Shift+←/→: auf die andere Hälfte.
     /// </summary>
-    public void HandleWinArrow(Keys key)
+    public void HandleWinArrow(Keys key, bool shift)
     {
         var h = ForegroundCandidate();
         if (h == IntPtr.Zero) return;
         var lay = _layout();
-        bool onLeft = Win.Center(Win.VisibleRect(h)).X < lay.SplitX;
+        var slot = CurrentSlot(h);
+        bool onLeft = slot?.left ?? Win.Center(Win.VisibleRect(h)).X < lay.SplitX;
+
+        if (shift)
+        {
+            // Auf die andere Hälfte, gleiche Art von Platz
+            if (key is Keys.Left or Keys.Right)
+            {
+                bool toLeft = key == Keys.Left;
+                if (toLeft != onLeft || slot == null) DockSlot(h, toLeft, slot?.kind ?? SlotKind.Full, assist: false);
+            }
+            return;
+        }
+
         switch (key)
         {
             case Keys.Left:
-                DockWindow(h, true);
+                if (slot is null or (_, SlotKind.Full))
+                    DockSlot(h, onLeft, SlotKind.ColLeft, assist: true);
+                else if (slot.Value.kind == SlotKind.ColRight)
+                    RestoreOrigin(h);                                       // wie Windows: zurück in die Mitte
+                else if (!onLeft)
+                    DockSlot(h, true, SlotKind.ColRight, assist: true);     // in die rechte Spalte der linken Hälfte
                 break;
+
             case Keys.Right:
-                DockWindow(h, false);
+                if (slot is null or (_, SlotKind.Full))
+                    DockSlot(h, onLeft, SlotKind.ColRight, assist: true);
+                else if (slot.Value.kind == SlotKind.ColLeft)
+                    RestoreOrigin(h);
+                else if (onLeft)
+                    DockSlot(h, false, SlotKind.ColLeft, assist: true);     // in die linke Spalte der rechten Hälfte
                 break;
+
             case Keys.Up:
-                if (!IsDocked(h)) DockWindow(h, onLeft);
+                if (slot is not (_, SlotKind.Full)) DockSlot(h, onLeft, SlotKind.Full, assist: false);
                 break;
+
             case Keys.Down:
-                if (IsDocked(h) && _original.TryGetValue(h, out var orig)) Undock(h, orig);
+                if (slot != null) RestoreOrigin(h);
                 else Native.ShowWindow(h, Native.SW_MINIMIZE);
                 break;
+        }
+    }
+
+    /// <summary>Zur ursprünglichen Größe/Position zurück (falls bekannt).</summary>
+    private void RestoreOrigin(IntPtr h)
+    {
+        if (_original.TryGetValue(h, out var orig)) Undock(h, orig);
+        else
+        {
+            _zoneOf.Remove(h);
+            _slotOf.Remove(h);
         }
     }
 
@@ -306,7 +351,24 @@ internal sealed class ZoneManager : IDisposable
 
         var lay = _layout();
         var p = Cursor.Position;
-        Rectangle? target = lay.Monitor.Contains(p) && p.Y <= lay.Monitor.Top + 8 ? lay.WorkFor(p) : null;
+        bool nearTop = lay.Monitor.Contains(p) && p.Y <= lay.Monitor.Top + 8;
+        bool left = p.X < lay.SplitX;
+
+        // Oben an einer Hälfte: Auswahl "ganze Hälfte / linke Spalte / rechte Spalte" einblenden
+        if (nearTop && (!_picker.Visible || _picker.LeftHalf != left))
+            _picker.ShowFor(lay.WorkFor(left), left, Scale);
+
+        Rectangle? target = null;
+        if (_picker.Visible)
+        {
+            var kind = _picker.HitTest(p);
+            _picker.SetHover(kind);
+            if (kind is { } k) target = lay.Slot(_picker.LeftHalf, k);
+            else if (nearTop) target = lay.Slot(left, SlotKind.Full);
+            // Weit genug weggezogen → Auswahl wieder ausblenden
+            if (kind == null && !nearTop && p.Y > _picker.Bounds.Bottom + (int)(120 * Scale)) _picker.Hide();
+        }
+
         if (target == _dragTarget) return;
         _dragTarget = target;
         if (target is { } t) _preview.ShowAt(t, _dragWin);
@@ -317,6 +379,7 @@ internal sealed class ZoneManager : IDisposable
     {
         _dragTimer.Stop();
         _preview.HideNow();
+        if (_picker.Visible) _picker.Hide();
         _dragWin = IntPtr.Zero;
         _dragTarget = null;
     }
@@ -342,6 +405,8 @@ internal sealed class ZoneManager : IDisposable
         if (!Native.IsWindow(h) || _busy.Contains(h)) return;
         if (Native.IsZoomed(h)) return; // Maximieren-Abfang übernimmt mit dem gemerkten Ziel
         Dock(h, zone);
+        if (_slotOf.TryGetValue(h, out var slot) && slot.kind != SlotKind.Full)
+            _ = OfferSnapAssist(h, slot.left, slot.kind);
     }
 
     /// <summary>
@@ -499,11 +564,57 @@ internal sealed class ZoneManager : IDisposable
         SetNormal(h, target);
         Win.SnapTo(h, target); // unsichtbare Ränder ausgleichen
         _zoneOf[h] = target;
+        var lay = _layout();
+        _slotOf[h] = lay.SlotOf(target) ?? (Win.Center(target).X < lay.SplitX, SlotKind.Full);
+    }
+
+    /// <summary>Auf einen Platz legen; bei einer Spalte optional Snap Assist für die andere Spalte.</summary>
+    private void DockSlot(IntPtr h, bool left, SlotKind kind, bool assist)
+    {
+        if (Native.IsIconic(h)) Native.ShowWindow(h, Native.SW_RESTORE);
+        Dock(h, _layout().Slot(left, kind));
+        if (assist && kind != SlotKind.Full) _ = OfferSnapAssist(h, left, kind);
+    }
+
+    /// <summary>Aktueller Platz eines angedockten Fensters (null = nicht angedockt).</summary>
+    private (bool left, SlotKind kind)? CurrentSlot(IntPtr h) =>
+        IsDocked(h) && _slotOf.TryGetValue(h, out var slot) ? slot : null;
+
+    // ---------------- Snap Assist ----------------
+
+    /// <summary>
+    /// Nach dem Einrasten in eine Spalte: ist die andere Spalte der Hälfte frei, die übrigen Fenster
+    /// als Vorschau anbieten – ein Klick legt das gewählte Fenster dort hin (wie bei Windows).
+    /// </summary>
+    private async Task OfferSnapAssist(IntPtr h, bool left, SlotKind kind)
+    {
+        await Task.Delay(150); // Fenster erst fertig einrasten lassen
+        var other = kind == SlotKind.ColLeft ? SlotKind.ColRight : SlotKind.ColLeft;
+        var area = _layout().Slot(left, other);
+
+        // Schon belegt? Dann nichts anbieten.
+        foreach (var (w, slot) in _slotOf)
+            if (w != h && slot == (left, other) && Native.IsWindow(w) && !Native.IsIconic(w) && IsDocked(w)) return;
+
+        var candidates = new List<IntPtr>();
+        Native.EnumWindows((w, _) =>
+        {
+            if (w != h && Win.IsAppWindow(w) && IsEligible(w)) candidates.Add(w);
+            return true;
+        }, IntPtr.Zero);
+        if (candidates.Count == 0) return;
+
+        _assist.ShowIn(area, candidates, picked =>
+        {
+            DockSlot(picked, left, other, assist: false);
+            Native.SetForegroundWindow(picked);
+        }, Scale);
     }
 
     private void Undock(IntPtr h, Rectangle original)
     {
         _zoneOf.Remove(h);
+        _slotOf.Remove(h);
         _original.Remove(h);
         SetNormal(h, original);
     }
@@ -577,7 +688,8 @@ internal sealed class ZoneManager : IDisposable
         {
             // nur Fenster, die noch angedockt sind (weggezogene nicht zurückholen)
             if (!Native.IsWindow(h) || !IsDocked(h)) continue;
-            Dock(h, lay.WorkFor(Win.Center(zone)));
+            // Gleichen Platz (Hälfte/Spalte) in der neuen Aufteilung
+            Dock(h, _slotOf.TryGetValue(h, out var slot) ? lay.Slot(slot.left, slot.kind) : lay.WorkFor(Win.Center(zone)));
         }
     }
 
@@ -588,6 +700,7 @@ internal sealed class ZoneManager : IDisposable
             _zoneOf.Remove(h);
             _original.Remove(h);
         }
+        foreach (var h in _slotOf.Keys.Where(k => !Native.IsWindow(k)).ToList()) _slotOf.Remove(h);
         _zoomed.RemoveWhere(h => !Native.IsWindow(h));
         foreach (var h in _lastSide.Keys.Where(k => !Native.IsWindow(k)).ToList()) _lastSide.Remove(h);
         foreach (var h in _halfFull.Keys.Where(k => !Native.IsWindow(k)).ToList()) _halfFull.Remove(h);
@@ -603,5 +716,7 @@ internal sealed class ZoneManager : IDisposable
         if (_showHook != IntPtr.Zero) Native.UnhookWinEvent(_showHook);
         _dragTimer.Stop();
         _preview.Dispose();
+        _picker.Dispose();
+        _assist.Dispose();
     }
 }

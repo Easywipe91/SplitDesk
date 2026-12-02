@@ -142,8 +142,8 @@ internal sealed class SettingsForm : Form
 
         Check(p, _maximize, "Maximieren füllt nur die eigene Hälfte", 56);
         Check(p, _halfFull, "Vollbild (z. B. YouTube) nur auf der eigenen Hälfte", 82);
-        Check(p, _winArrows, "Win+Pfeiltasten docken an die Hälften", 108);
-        Check(p, _dragDock, "Fenster an den oberen Rand ziehen = auf der Hälfte maximieren", 134);
+        Check(p, _winArrows, "Win+Pfeiltasten wie bei zwei Monitoren (Hälften + Spalten)", 108);
+        Check(p, _dragDock, "Fenster an den oberen Rand ziehen: Hälfte oder Spalte wählen", 134);
         Check(p, _restoreLayout, "Fensterpositionen nach Standby / Monitor-Aus wiederherstellen", 160);
 
         Hint(p, "Am linken bzw. rechten Bildschirmrand abgelegte Fenster landen ebenfalls passgenau " +
@@ -246,13 +246,14 @@ internal sealed class SettingsForm : Form
             MultiSelect = false,
             TabStop = false,
         };
-        keys.Columns.Add("Kürzel", 130);
-        keys.Columns.Add("Aktion", 276);
+        keys.Columns.Add("Kürzel", 120);
+        keys.Columns.Add("Aktion", 286);
         foreach (var (k, a) in new[]
                  {
-                     ("Win+← / Win+→", "Fenster auf die linke / rechte Hälfte"),
-                     ("Win+↑", "Auf der aktuellen Hälfte maximieren"),
+                     ("Win+← / Win+→", "In linke / rechte Spalte der Hälfte, weiter zur Nachbarhälfte"),
+                     ("Win+↑", "Ganze Hälfte"),
                      ("Win+↓", "Ursprüngliche Größe bzw. minimieren"),
+                     ("Win+Shift+← / →", "Fenster auf die andere Hälfte"),
                      ("Strg+Alt+← / →", "Fenster auf die linke / rechte Hälfte"),
                      ("Strg+Alt+↑", "Auf Hälfte maximieren / zurück"),
                      ("Strg+Alt+↓", "Ursprüngliche Größe wiederherstellen"),

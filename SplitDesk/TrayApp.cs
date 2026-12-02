@@ -100,14 +100,14 @@ internal sealed class TrayApp : ApplicationContext
         // Win+Pfeiltasten: nur abfangen, wenn ein passendes Fenster vorne ist
         _keys = new KeyboardHook
         {
-            WinArrow = key =>
+            WinArrow = (key, shift) =>
             {
                 if (!_zones.CanHandleWinArrow()) return false;
                 _bar.BeginInvoke(new Action(() =>
                 {
                     // "Maskentaste", damit Windows beim Loslassen von Win nicht das Startmenü öffnet
                     Win.Tap(0xE8);
-                    _zones.HandleWinArrow(key);
+                    _zones.HandleWinArrow(key, shift);
                 }));
                 return true;
             },

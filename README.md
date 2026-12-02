@@ -30,9 +30,12 @@ Ergebnis: `out\SplitDesk.exe` (braucht die .NET 8 Desktop Runtime).
 
 ## Fenster auf die Hälften legen
 
-- **Win+← / Win+→** – aktives Fenster auf die linke/rechte Hälfte (ersetzt das Windows-Andocken)
-- **Win+↑** – auf der aktuellen Hälfte maximieren · **Win+↓** – ursprüngliche Größe bzw. minimieren
-- **Ziehen an den oberen Rand** – Vorschau der Hälfte, beim Loslassen dort maximiert
+Jede Hälfte verhält sich wie ein eigener Monitor mit zwei Spalten:
+
+- **Win+← / Win+→** – in die linke/rechte Spalte der Hälfte; nochmal → zurück bzw. weiter zur Nachbarhälfte (wie Windows mit zwei Monitoren)
+- **Win+↑** – ganze Hälfte · **Win+↓** – ursprüngliche Größe bzw. minimieren · **Win+Shift+← / →** – auf die andere Hälfte
+- **Ziehen an den oberen Rand** – Auswahl „ganze Hälfte / linke Spalte / rechte Spalte“, beim Loslassen rastet das Fenster dort ein
+- **Snap Assist** – nach dem Einrasten in eine Spalte erscheinen die übrigen Fenster als Vorschau für die freie Spalte
 - **Am linken/rechten Bildschirmrand ablegen** – landet passgenau auf der äußeren Hälfte
 - **Programme fest zuweisen** – Einstellungen → „Programme“: z. B. Discord immer rechts (auch nach Neustart)
 - **Layout wiederherstellen** – nach Standby oder Monitor-Aus wandern die Fenster zurück an ihren Platz
@@ -41,8 +44,9 @@ Ergebnis: `out\SplitDesk.exe` (braucht die .NET 8 Desktop Runtime).
 
 | Taste | Aktion |
 |---|---|
-| Win+← / → | Aktives Fenster auf linke/rechte Hälfte |
-| Win+↑ / ↓ | Auf Hälfte maximieren / ursprüngliche Größe bzw. minimieren |
+| Win+← / → | Linke/rechte Spalte der Hälfte, weiter zur Nachbarhälfte |
+| Win+↑ / ↓ | Ganze Hälfte / ursprüngliche Größe bzw. minimieren |
+| Win+Shift+← / → | Auf die andere Hälfte |
 | Strg+Alt+← / → | Aktives Fenster auf linke/rechte Hälfte |
 | Strg+Alt+↑ | Auf Hälfte maximieren / zurück |
 | Strg+Alt+↓ | Ursprüngliche Größe |

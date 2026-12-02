@@ -583,3 +583,237 @@ internal sealed class MenuPopup : AcrylicPopup
         if (i >= 0) Run(i);
     }
 }
+
+/// <summary>
+/// Auswahl beim Ziehen an den oberen Rand einer Hälfte (wie die Andock-Layouts von Windows 11):
+/// ganze Hälfte, linke Spalte, rechte Spalte. Wird während des Ziehens per Mausposition abgefragt.
+/// </summary>
+internal sealed class SnapPicker : AcrylicPopup
+{
+    private readonly Rectangle[] _tiles = new Rectangle[3];
+    private int _hover = -1;
+    private readonly Color _accent = Fx.AccentLight();
+
+    public bool LeftHalf { get; private set; }
+
+    public void ShowFor(Rectangle half, bool leftHalf, float s)
+    {
+        SetScale(s);
+        LeftHalf = leftHalf;
+        int tw = R(76), th = R(52), pad = R(10), gap = R(8);
+        for (int i = 0; i < 3; i++) _tiles[i] = new Rectangle(pad + i * (tw + gap), pad, tw, th);
+        int w = pad * 2 + 3 * tw + 2 * gap, h = pad * 2 + th;
+        Bounds = new Rectangle(half.X + (half.Width - w) / 2, half.Y + R(10), w, h);
+        _hover = -1;
+        if (!Visible) Show();
+        Invalidate();
+    }
+
+    /// <summary>Kachel unter der Maus (Bildschirmkoordinaten), sonst null.</summary>
+    public SlotKind? HitTest(Point screen)
+    {
+        if (!Visible) return null;
+        var p = PointToClient(screen);
+        for (int i = 0; i < 3; i++)
+            if (Rectangle.Inflate(_tiles[i], R(4), R(8)).Contains(p)) return (SlotKind)i;
+        return null;
+    }
+
+    public void SetHover(SlotKind? kind)
+    {
+        int i = kind.HasValue ? (int)kind.Value : -1;
+        if (i == _hover) return;
+        _hover = i;
+        Invalidate();
+    }
+
+    protected override void PaintContent(Graphics g)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            var t = _tiles[i];
+            bool hot = i == _hover;
+            Fx.FillRound(g, Color.FromArgb(hot ? 34 : 14, 255, 255, 255), t, R(6));
+
+            // Miniatur: gefüllter Teil = Ziel
+            var inner = Rectangle.Inflate(t, -R(8), -R(8));
+            var on = hot ? _accent : Color.FromArgb(205, 205, 210);
+            var off = Color.FromArgb(70, 255, 255, 255);
+            int half = (inner.Width - R(3)) / 2;
+            var leftPart = new Rectangle(inner.X, inner.Y, half, inner.Height);
+            var rightPart = new Rectangle(inner.Right - half, inner.Y, half, inner.Height);
+            switch ((SlotKind)i)
+            {
+                case SlotKind.Full:
+                    Fx.FillRound(g, on, inner, R(3));
+                    break;
+                case SlotKind.ColLeft:
+                    Fx.FillRound(g, on, leftPart, R(3));
+                    Fx.FillRound(g, off, rightPart, R(3));
+                    break;
+                case SlotKind.ColRight:
+                    Fx.FillRound(g, off, leftPart, R(3));
+                    Fx.FillRound(g, on, rightPart, R(3));
+                    break;
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Snap Assist: füllt die freie Spalte mit Vorschaubildern der übrigen Fenster.
+/// Ein Klick legt das Fenster dorthin; Esc oder Klick daneben schließt.
+/// </summary>
+internal sealed class SnapAssist : AcrylicPopup
+{
+    private sealed class Cell
+    {
+        public IntPtr Src;
+        public IntPtr Thumb;
+        public Rectangle Bounds, Box;
+        public string Title = "";
+    }
+
+    private readonly List<Cell> _cells = new();
+    private Action<IntPtr>? _pick;
+    private int _hover = -1;
+    private Rectangle _header;
+
+    private readonly System.Windows.Forms.Timer _outside = new() { Interval = 60 };
+    private bool _armed;
+
+    public SnapAssist()
+    {
+        KeyPreview = true;
+        // Falls Windows uns nicht aktivieren lässt: Klick außerhalb schließt trotzdem
+        _outside.Tick += (_, _) =>
+        {
+            if (!Visible) { _outside.Stop(); return; }
+            bool down = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
+            if (!down) { _armed = true; return; }
+            if (_armed && !Bounds.Contains(Cursor.Position)) HideNow();
+        };
+    }
+
+    public void ShowIn(Rectangle area, IReadOnlyList<IntPtr> windows, Action<IntPtr> pick, float s)
+    {
+        HideNow();
+        SetScale(s);
+        _pick = pick;
+        Bounds = Rectangle.Inflate(area, -R(10), -R(10));
+        if (!IsHandleCreated) CreateHandle();
+
+        int pad = R(16), gap = R(12), titleH = R(28), headerH = R(36);
+        _header = new Rectangle(pad, pad, Width - 2 * pad, headerH - R(8));
+        int cols = Math.Clamp((Width - 2 * pad + gap) / (R(220) + gap), 1, 3);
+        int cellW = (Width - 2 * pad - (cols - 1) * gap) / cols;
+        int boxH = (int)(cellW * 0.58);
+        int cellH = titleH + boxH + R(10);
+        int rows = Math.Max(1, (Height - 2 * pad - headerH + gap) / (cellH + gap));
+
+        int i = 0;
+        foreach (var w in windows)
+        {
+            if (i >= cols * rows) break;
+            int col = i % cols, row = i / cols;
+            var cell = new Cell
+            {
+                Src = w,
+                Title = Win.Title(w),
+                Bounds = new Rectangle(pad + col * (cellW + gap), pad + headerH + row * (cellH + gap), cellW, cellH),
+            };
+            var area2 = new Rectangle(cell.Bounds.X + R(6), cell.Bounds.Y + titleH, cellW - R(12), boxH);
+            cell.Box = area2;
+            if (Native.DwmRegisterThumbnail(Handle, w, out var thumb) == 0)
+            {
+                cell.Thumb = thumb;
+                if (Native.DwmQueryThumbnailSourceSize(thumb, out var src) == 0 && src.cx > 0 && src.cy > 0)
+                {
+                    double sc = Math.Min((double)area2.Width / src.cx, (double)area2.Height / src.cy);
+                    int tw = (int)(src.cx * sc), th = (int)(src.cy * sc);
+                    cell.Box = new Rectangle(area2.X + (area2.Width - tw) / 2, area2.Y + (area2.Height - th) / 2, tw, th);
+                }
+                var props = new Native.DWM_THUMBNAIL_PROPERTIES
+                {
+                    dwFlags = Native.DWM_TNP_RECTDESTINATION | Native.DWM_TNP_VISIBLE | Native.DWM_TNP_SOURCECLIENTAREAONLY,
+                    rcDestination = Native.RECT.From(cell.Box),
+                    fVisible = true,
+                    fSourceClientAreaOnly = false,
+                };
+                Native.DwmUpdateThumbnailProperties(thumb, ref props);
+            }
+            _cells.Add(cell);
+            i++;
+        }
+        if (_cells.Count == 0) return;
+
+        Show();
+        Activate();
+        _armed = false;
+        _outside.Start();
+        Invalidate();
+    }
+
+    public void HideNow()
+    {
+        _outside.Stop();
+        foreach (var c in _cells)
+            if (c.Thumb != IntPtr.Zero) Native.DwmUnregisterThumbnail(c.Thumb);
+        _cells.Clear();
+        _hover = -1;
+        _pick = null;
+        if (Visible) Hide();
+    }
+
+    protected override void PaintContent(Graphics g)
+    {
+        using var white = new SolidBrush(Color.White);
+        using var gray = new SolidBrush(Color.FromArgb(190, 190, 195));
+        g.DrawString("Fenster für die freie Seite wählen  ·  Esc = schließen", TextFont, gray, _header, Fx.LeftEllipsis);
+        for (int i = 0; i < _cells.Count; i++)
+        {
+            var c = _cells[i];
+            if (i == _hover) Fx.FillRound(g, Color.FromArgb(30, 255, 255, 255), c.Bounds, R(6));
+            var title = new RectangleF(c.Bounds.X + R(8), c.Bounds.Y, c.Bounds.Width - R(16), R(28));
+            g.DrawString(c.Title, TextFont, white, title, Fx.LeftEllipsis);
+            if (c.Thumb == IntPtr.Zero) Fx.FillRound(g, Color.FromArgb(60, 0, 0, 0), c.Box, R(4));
+        }
+    }
+
+    private int HitIndex(Point p)
+    {
+        for (int i = 0; i < _cells.Count; i++)
+            if (_cells[i].Bounds.Contains(p)) return i;
+        return -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int i = HitIndex(e.Location);
+        if (i != _hover) { _hover = i; Invalidate(); }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        int i = HitIndex(e.Location);
+        if (i < 0 || e.Button != MouseButtons.Left) return;
+        var pick = _pick;
+        var w = _cells[i].Src;
+        HideNow();
+        pick?.Invoke(w);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode == Keys.Escape) HideNow();
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        HideNow();
+    }
+}

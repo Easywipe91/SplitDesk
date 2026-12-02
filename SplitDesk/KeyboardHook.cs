@@ -30,8 +30,11 @@ internal sealed class KeyboardHook : IDisposable
     private readonly LowLevelProc _proc; // Referenz halten, sonst räumt der GC den Callback weg
     private IntPtr _hook;
 
-    /// <summary>Win+Pfeil gedrückt. true = erledigt (Taste wird nicht an Windows weitergegeben).</summary>
-    public Func<Keys, bool>? WinArrow { get; set; }
+    /// <summary>
+    /// Win+Pfeil (bzw. Win+Shift+Pfeil) gedrückt: (Taste, Shift). true = erledigt,
+    /// die Taste wird nicht an Windows weitergegeben.
+    /// </summary>
+    public Func<Keys, bool, bool>? WinArrow { get; set; }
 
     public KeyboardHook()
     {
@@ -53,9 +56,10 @@ internal sealed class KeyboardHook : IDisposable
                 var key = (Keys)k.vkCode;
                 bool arrow = key is Keys.Left or Keys.Right or Keys.Up or Keys.Down;
                 bool win = Down(0x5B) || Down(0x5C);
-                // Nur reines Win+Pfeil – Win+Shift+Pfeil usw. bleibt bei Windows
-                bool other = Down(0x10) || Down(0x11) || Down(0x12);
-                if (arrow && win && !other && (k.flags & LLKHF_INJECTED) == 0 && WinArrow(key))
+                // Win+Pfeil und Win+Shift+Pfeil – mit Strg/Alt bleibt es bei Windows
+                bool shift = Down(0x10);
+                bool other = Down(0x11) || Down(0x12);
+                if (arrow && win && !other && (k.flags & LLKHF_INJECTED) == 0 && WinArrow(key, shift))
                     return new IntPtr(1);
             }
         }
