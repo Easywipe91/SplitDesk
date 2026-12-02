@@ -929,8 +929,7 @@ internal sealed class SplitTaskbar : Form
     private Bitmap SplitDeskIcon()
     {
         if (_splitDeskIcon != null) return _splitDeskIcon;
-        using var ico = AppIcon.Get();
-        return _splitDeskIcon = ico.ToBitmap();
+        return _splitDeskIcon = AppIcon.AsBitmap(32);
     }
 
     private static void Start(string target)

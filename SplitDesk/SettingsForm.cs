@@ -1,6 +1,6 @@
 namespace SplitDesk;
 
-/// <summary>Einfaches Einstellungsfenster. Änderungen werden sofort übernommen.</summary>
+/// <summary>Einstellungsfenster mit Registerkarten. Änderungen werden sofort übernommen.</summary>
 internal sealed class SettingsForm : Form
 {
     private readonly Func<AppConfig> _cfg;
@@ -8,10 +8,16 @@ internal sealed class SettingsForm : Form
     private readonly System.Windows.Forms.Timer _debounce = new() { Interval = 300 };
     private bool _loading;
 
+    // Allgemein
     private readonly TrackBar _split = new();
     private readonly Label _splitValue = new();
     private readonly CheckBox _maximize = new();
     private readonly CheckBox _halfFull = new();
+    private readonly CheckBox _winArrows = new();
+    private readonly CheckBox _dragDock = new();
+    private readonly CheckBox _restoreLayout = new();
+
+    // Taskleiste
     private readonly CheckBox _ownBar = new();
     private readonly Label _barSideLabel = new();
     private readonly ComboBox _barSide = new();
@@ -22,12 +28,24 @@ internal sealed class SettingsForm : Form
     private readonly TrackBar _transp = new();
     private readonly Label _transpValue = new();
     private readonly CheckBox _blur = new();
+
+    // Programme
+    private readonly ListView _rules = new();
+    private readonly Button _ruleAddFile = new();
+    private readonly Button _ruleAddRunning = new();
+    private readonly Button _ruleRemove = new();
+    private readonly Label _ruleSideLabel = new();
+    private readonly ComboBox _ruleSide = new();
+
+    // Spiele
     private readonly ComboBox _gameSide = new();
     private readonly CheckBox _clip = new();
     private readonly ListBox _games = new();
     private readonly Button _addFile = new();
     private readonly Button _addRunning = new();
     private readonly Button _remove = new();
+
+    // Unten
     private readonly CheckBox _autostart = new();
     private readonly CheckBox _autoUpdate = new();
     private readonly Button _checkUpdate = new();
@@ -38,6 +56,9 @@ internal sealed class SettingsForm : Form
 
     /// <summary>Konfiguration wurde geändert und soll angewendet werden.</summary>
     public event Action? SettingsChanged;
+
+    /// <summary>Regel für ein Programm wurde hinzugefügt oder geändert (Exe-Name).</summary>
+    public event Action<string>? RuleChanged;
 
     /// <summary>"Jetzt prüfen" wurde geklickt.</summary>
     public event Action? UpdateCheckRequested;
@@ -56,130 +77,32 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(480, 836);
+        ClientSize = new Size(480, 506);
 
-        // ---- Aufteilung & Fenster ----
-        var g1 = Group("Aufteilung && Fenster", 10, 126);
-        Lbl(g1, "Linke Hälfte:", 12, 30);
-        _split.Minimum = 30;
-        _split.Maximum = 70;
-        _split.TickStyle = TickStyle.None;
-        _split.SmallChange = 1;
-        _split.LargeChange = 5;
-        _split.AutoSize = false;
-        Place(g1, _split, 100, 24, 250, 30);
-        _splitValue.AutoSize = true;
-        Place(g1, _splitValue, 360, 30);
-        _maximize.Text = "Maximieren füllt nur die eigene Hälfte";
-        _maximize.AutoSize = true;
-        Place(g1, _maximize, 12, 66);
-        _halfFull.Text = "Vollbild (z. B. YouTube) nur auf der eigenen Hälfte";
-        _halfFull.AutoSize = true;
-        Place(g1, _halfFull, 12, 92);
+        var tabs = new TabControl { Location = new Point(10, 10), Size = new Size(460, 382) };
+        Controls.Add(tabs);
+        BuildGeneral(Page(tabs, "Allgemein"));
+        BuildTaskbar(Page(tabs, "Taskleiste"));
+        BuildRules(Page(tabs, "Programme"));
+        BuildGames(Page(tabs, "Spiele"));
+        BuildKeys(Page(tabs, "Tastenkürzel"));
 
-        // ---- Taskleiste ----
-        var g2 = Group("Taskleiste", 144, 150);
-        _ownBar.Text = "Eigene Taskleiste im Windows-11-Stil (Windows-Taskleiste ausblenden)";
-        _ownBar.AutoSize = true;
-        Place(g2, _ownBar, 12, 24);
-        _barSideLabel.Text = "Seite:";
-        _barSideLabel.AutoSize = true;
-        Place(g2, _barSideLabel, 30, 57);
-        _barSide.DropDownStyle = ComboBoxStyle.DropDownList;
-        _barSide.Items.AddRange(new object[] { "Beide Hälften", "Links", "Rechts" });
-        Place(g2, _barSide, 80, 53, 125);
-        _barHeightLabel.Text = "Höhe:";
-        _barHeightLabel.AutoSize = true;
-        Place(g2, _barHeightLabel, 220, 57);
-        _barHeight.Minimum = 32;
-        _barHeight.Maximum = 96;
-        Place(g2, _barHeight, 265, 53, 60);
-        _barHeightUnit.Text = "px";
-        _barHeightUnit.AutoSize = true;
-        Place(g2, _barHeightUnit, 330, 57);
-        _transpLabel.Text = "Transparenz:";
-        _transpLabel.AutoSize = true;
-        Place(g2, _transpLabel, 30, 92);
-        _transp.Minimum = 0;
-        _transp.Maximum = 100;
-        _transp.TickStyle = TickStyle.None;
-        _transp.SmallChange = 5;
-        _transp.LargeChange = 10;
-        _transp.AutoSize = false;
-        Place(g2, _transp, 110, 86, 230, 30);
-        _transpValue.AutoSize = true;
-        Place(g2, _transpValue, 350, 92);
-        _blur.Text = "Hintergrund unscharf (Acrylic)";
-        _blur.AutoSize = true;
-        Place(g2, _blur, 30, 120);
-
-        // ---- Spiele ----
-        var g3 = Group("Spiele", 302, 238);
-        Lbl(g3, "Spiele laufen auf der:", 12, 28);
-        _gameSide.DropDownStyle = ComboBoxStyle.DropDownList;
-        _gameSide.Items.AddRange(new object[] { "linken Hälfte", "rechten Hälfte" });
-        Place(g3, _gameSide, 150, 24, 140);
-        _clip.Text = "Maus im Spiel festhalten";
-        _clip.AutoSize = true;
-        Place(g3, _clip, 12, 56);
-        Lbl(g3, "Gespeicherte Spiele:", 12, 84);
-        _games.IntegralHeight = false;
-        Place(g3, _games, 12, 104, 300, 94);
-        _addFile.Text = "Hinzufügen …";
-        Place(g3, _addFile, 322, 104, 120, 27);
-        _addRunning.Text = "Laufendes Programm ▾";
-        Place(g3, _addRunning, 322, 137, 120, 27);
-        _remove.Text = "Entfernen";
-        Place(g3, _remove, 322, 170, 120, 27);
-        var hint = new Label
-        {
-            Text = "Tipp: Im Spiel „Randlos“ oder „Fenster“ wählen und Strg+Alt+G drücken – " +
-                   "dann wird es hier gespeichert.",
-            ForeColor = SystemColors.GrayText,
-            AutoSize = false,
-        };
-        Place(g3, hint, 12, 204, 430, 30);
-
-        // ---- Tastenkürzel ----
-        var g4 = Group("Tastenkürzel", 548, 168);
-        var keys = new ListView
-        {
-            View = View.Details,
-            FullRowSelect = true,
-            HeaderStyle = ColumnHeaderStyle.Nonclickable,
-            MultiSelect = false,
-            TabStop = false,
-        };
-        keys.Columns.Add("Kürzel", 120);
-        keys.Columns.Add("Aktion", 290);
-        foreach (var (k, a) in new[]
-                 {
-                     ("Strg+Alt+←", "Aktives Fenster auf die linke Hälfte"),
-                     ("Strg+Alt+→", "Aktives Fenster auf die rechte Hälfte"),
-                     ("Strg+Alt+↑", "Auf Hälfte maximieren / zurück"),
-                     ("Strg+Alt+↓", "Ursprüngliche Größe wiederherstellen"),
-                     ("Strg+Alt+G", "Aktives Programm als Spiel speichern / entfernen"),
-                     ("Strg+Alt+C", "Maus im Spiel festhalten an / aus"),
-                 })
-            keys.Items.Add(new ListViewItem(new[] { k, a }));
-        Place(g4, keys, 12, 22, 430, 136);
-
-        // ---- Unten ----
+        // ---- Unten (immer sichtbar) ----
         _autostart.Text = "Mit Windows starten (im Hintergrund)";
         _autostart.AutoSize = true;
-        Place(this, _autostart, 14, 726);
-        _status.AutoSize = true;
-        _status.Text = "Läuft";
+        Place(this, _autostart, 14, 404);
         _autoUpdate.Text = "Automatisch aktualisieren";
         _autoUpdate.AutoSize = true;
-        Place(this, _autoUpdate, 14, 752);
+        Place(this, _autoUpdate, 14, 430);
         _checkUpdate.Text = "Jetzt nach Updates suchen";
-        Place(this, _checkUpdate, 290, 748, 176, 27);
+        Place(this, _checkUpdate, 290, 426, 178, 27);
         _updateStatus.AutoSize = true;
         _updateStatus.ForeColor = SystemColors.GrayText;
         _updateStatus.Text = $"Version {Updater.Current.ToString(3)}";
-        Place(this, _updateStatus, 14, 780);
-        Place(this, _status, 14, 806);
+        Place(this, _updateStatus, 14, 458);
+        _status.AutoSize = true;
+        _status.Text = "Läuft";
+        Place(this, _status, 14, 482);
 
         ResumeLayout(false);
         PerformLayout();
@@ -188,17 +111,165 @@ internal sealed class SettingsForm : Form
         LoadFromConfig();
     }
 
+    // ---------------- Seiten ----------------
+
+    private void BuildGeneral(Control p)
+    {
+        Lbl(p, "Linke Hälfte:", 12, 18);
+        _split.Minimum = 30;
+        _split.Maximum = 70;
+        _split.TickStyle = TickStyle.None;
+        _split.SmallChange = 1;
+        _split.LargeChange = 5;
+        _split.AutoSize = false;
+        Place(p, _split, 100, 12, 250, 30);
+        _splitValue.AutoSize = true;
+        Place(p, _splitValue, 360, 18);
+
+        Check(p, _maximize, "Maximieren füllt nur die eigene Hälfte", 56);
+        Check(p, _halfFull, "Vollbild (z. B. YouTube) nur auf der eigenen Hälfte", 82);
+        Check(p, _winArrows, "Win+Pfeiltasten docken an die Hälften", 108);
+        Check(p, _dragDock, "Fenster an den oberen Rand ziehen = auf der Hälfte maximieren", 134);
+        Check(p, _restoreLayout, "Fensterpositionen nach Standby / Monitor-Aus wiederherstellen", 160);
+
+        Hint(p, "Am linken bzw. rechten Bildschirmrand abgelegte Fenster landen ebenfalls passgenau " +
+                "auf der äußeren Hälfte.", 196);
+    }
+
+    private void BuildTaskbar(Control p)
+    {
+        Check(p, _ownBar, "Eigene Taskleiste im Windows-11-Stil (Windows-Taskleiste ausblenden)", 14);
+        _barSideLabel.Text = "Seite:";
+        _barSideLabel.AutoSize = true;
+        Place(p, _barSideLabel, 30, 47);
+        _barSide.DropDownStyle = ComboBoxStyle.DropDownList;
+        _barSide.Items.AddRange(new object[] { "Beide Hälften", "Links", "Rechts" });
+        Place(p, _barSide, 80, 43, 125);
+        _barHeightLabel.Text = "Höhe:";
+        _barHeightLabel.AutoSize = true;
+        Place(p, _barHeightLabel, 220, 47);
+        _barHeight.Minimum = 32;
+        _barHeight.Maximum = 96;
+        Place(p, _barHeight, 265, 43, 60);
+        _barHeightUnit.Text = "px";
+        _barHeightUnit.AutoSize = true;
+        Place(p, _barHeightUnit, 330, 47);
+        _transpLabel.Text = "Transparenz:";
+        _transpLabel.AutoSize = true;
+        Place(p, _transpLabel, 30, 82);
+        _transp.Minimum = 0;
+        _transp.Maximum = 100;
+        _transp.TickStyle = TickStyle.None;
+        _transp.SmallChange = 5;
+        _transp.LargeChange = 10;
+        _transp.AutoSize = false;
+        Place(p, _transp, 110, 76, 230, 30);
+        _transpValue.AutoSize = true;
+        Place(p, _transpValue, 350, 82);
+        Check(p, _blur, "Hintergrund unscharf (Acrylic)", 110, 30);
+    }
+
+    private void BuildRules(Control p)
+    {
+        Hint(p, "Diese Programme öffnen sich immer auf der gewählten Hälfte (dort maximiert) – " +
+                "auch nach einem Neustart.", 10, SystemColors.ControlText);
+        _rules.View = View.Details;
+        _rules.FullRowSelect = true;
+        _rules.MultiSelect = false;
+        _rules.HideSelection = false;
+        _rules.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        _rules.Columns.Add("Programm", 190);
+        _rules.Columns.Add("Hälfte", 90);
+        Place(p, _rules, 12, 50, 300, 250);
+        _ruleAddFile.Text = "Hinzufügen …";
+        Place(p, _ruleAddFile, 322, 50, 120, 27);
+        _ruleAddRunning.Text = "Laufendes Programm ▾";
+        Place(p, _ruleAddRunning, 322, 83, 120, 27);
+        _ruleRemove.Text = "Entfernen";
+        Place(p, _ruleRemove, 322, 116, 120, 27);
+        _ruleSideLabel.Text = "Hälfte:";
+        _ruleSideLabel.AutoSize = true;
+        Place(p, _ruleSideLabel, 322, 158);
+        _ruleSide.DropDownStyle = ComboBoxStyle.DropDownList;
+        _ruleSide.Items.AddRange(new object[] { "Links", "Rechts" });
+        Place(p, _ruleSide, 322, 176, 120);
+        Hint(p, "Doppelklick auf einen Eintrag wechselt die Hälfte.", 308);
+    }
+
+    private void BuildGames(Control p)
+    {
+        Lbl(p, "Spiele laufen auf der:", 12, 18);
+        _gameSide.DropDownStyle = ComboBoxStyle.DropDownList;
+        _gameSide.Items.AddRange(new object[] { "linken Hälfte", "rechten Hälfte" });
+        Place(p, _gameSide, 150, 14, 140);
+        Check(p, _clip, "Maus im Spiel festhalten", 46);
+        Lbl(p, "Gespeicherte Spiele:", 12, 74);
+        _games.IntegralHeight = false;
+        Place(p, _games, 12, 94, 300, 200);
+        _addFile.Text = "Hinzufügen …";
+        Place(p, _addFile, 322, 94, 120, 27);
+        _addRunning.Text = "Laufendes Programm ▾";
+        Place(p, _addRunning, 322, 127, 120, 27);
+        _remove.Text = "Entfernen";
+        Place(p, _remove, 322, 160, 120, 27);
+        Hint(p, "Tipp: Im Spiel „Randlos“ oder „Fenster“ wählen und Strg+Alt+G drücken – " +
+                "dann wird es hier gespeichert.", 302);
+    }
+
+    private static void BuildKeys(Control p)
+    {
+        var keys = new ListView
+        {
+            View = View.Details,
+            FullRowSelect = true,
+            HeaderStyle = ColumnHeaderStyle.Nonclickable,
+            MultiSelect = false,
+            TabStop = false,
+        };
+        keys.Columns.Add("Kürzel", 130);
+        keys.Columns.Add("Aktion", 276);
+        foreach (var (k, a) in new[]
+                 {
+                     ("Win+← / Win+→", "Fenster auf die linke / rechte Hälfte"),
+                     ("Win+↑", "Auf der aktuellen Hälfte maximieren"),
+                     ("Win+↓", "Ursprüngliche Größe bzw. minimieren"),
+                     ("Strg+Alt+← / →", "Fenster auf die linke / rechte Hälfte"),
+                     ("Strg+Alt+↑", "Auf Hälfte maximieren / zurück"),
+                     ("Strg+Alt+↓", "Ursprüngliche Größe wiederherstellen"),
+                     ("Strg+Alt+G", "Aktives Programm als Spiel speichern / entfernen"),
+                     ("Strg+Alt+C", "Maus im Spiel festhalten an / aus"),
+                     ("Win+1 … Win+9", "App an Position 1–9 (eigene Taskleiste)"),
+                 })
+            keys.Items.Add(new ListViewItem(new[] { k, a }));
+        Place(p, keys, 12, 12, 428, 320);
+    }
+
     // ---------------- Aufbau-Helfer ----------------
 
-    private GroupBox Group(string text, int y, int h)
+    private static TabPage Page(TabControl tabs, string title)
     {
-        var g = new GroupBox { Text = text, Location = new Point(12, y), Size = new Size(456, h) };
-        Controls.Add(g);
-        return g;
+        var page = new TabPage(title) { UseVisualStyleBackColor = true };
+        tabs.TabPages.Add(page);
+        return page;
     }
 
     private static void Lbl(Control parent, string text, int x, int y) =>
         Place(parent, new Label { Text = text, AutoSize = true }, x, y);
+
+    private static void Check(Control parent, CheckBox box, string text, int y, int x = 12)
+    {
+        box.Text = text;
+        box.AutoSize = true;
+        Place(parent, box, x, y);
+    }
+
+    private static void Hint(Control parent, string text, int y, Color? color = null) =>
+        Place(parent, new Label
+        {
+            Text = text,
+            ForeColor = color ?? SystemColors.GrayText,
+            AutoSize = false,
+        }, 12, y, 428, 36);
 
     private static void Place(Control parent, Control c, int x, int y, int w = 0, int h = 0)
     {
@@ -218,6 +289,7 @@ internal sealed class SettingsForm : Form
             Changed();
         };
 
+        // Allgemein
         _split.ValueChanged += (_, _) =>
         {
             UpdateSplitLabel();
@@ -225,8 +297,13 @@ internal sealed class SettingsForm : Form
             _cfg().SplitRatio = _split.Value / 100.0;
             Debounce();
         };
-        _halfFull.CheckedChanged += (_, _) => { if (!_loading) { _cfg().HalfFullscreen = _halfFull.Checked; Changed(); } };
-        _maximize.CheckedChanged += (_, _) => { if (!_loading) { _cfg().InterceptMaximize = _maximize.Checked; Changed(); } };
+        Bind(_maximize, v => _cfg().InterceptMaximize = v);
+        Bind(_halfFull, v => _cfg().HalfFullscreen = v);
+        Bind(_winArrows, v => _cfg().WinArrowKeys = v);
+        Bind(_dragDock, v => _cfg().DragDock = v);
+        Bind(_restoreLayout, v => _cfg().RestoreLayout = v);
+
+        // Taskleiste
         _ownBar.CheckedChanged += (_, _) =>
         {
             UpdateEnabled();
@@ -245,44 +322,59 @@ internal sealed class SettingsForm : Form
             _transpValue.Text = $"{_transp.Value} %";
             if (!_loading) { _cfg().TaskbarTransparency = _transp.Value; Debounce(); }
         };
-        _blur.CheckedChanged += (_, _) => { if (!_loading) { _cfg().TaskbarBlur = _blur.Checked; Changed(); } };
+        Bind(_blur, v => _cfg().TaskbarBlur = v);
+
+        // Programme
+        _ruleAddFile.Click += (_, _) =>
+        {
+            var exe = PickExe("Programm auswählen");
+            if (exe != null) AddRule(exe);
+        };
+        _ruleAddRunning.Click += (_, _) => ShowRunningMenu(_ruleAddRunning,
+            exe => _cfg().FindRule(exe) == null, AddRule);
+        _ruleRemove.Click += (_, _) => RemoveSelectedRule();
+        _rules.KeyDown += (_, e) => { if (e.KeyCode == Keys.Delete) RemoveSelectedRule(); };
+        _rules.SelectedIndexChanged += (_, _) => UpdateRuleControls();
+        _rules.DoubleClick += (_, _) =>
+        {
+            if (SelectedRule() is { } rule) SetRuleSide(rule, !rule.OnLeft);
+        };
+        _ruleSide.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading || SelectedRule() is not { } rule) return;
+            bool left = _ruleSide.SelectedIndex == 0;
+            if (rule.OnLeft != left) SetRuleSide(rule, left);
+        };
+
+        // Spiele
         _gameSide.SelectedIndexChanged += (_, _) =>
         {
             if (!_loading) { _cfg().GameSide = _gameSide.SelectedIndex == 1 ? "Right" : "Left"; Changed(); }
         };
-        _clip.CheckedChanged += (_, _) => { if (!_loading) { _cfg().ClipCursorInGames = _clip.Checked; Changed(); } };
-
+        Bind(_clip, v => _cfg().ClipCursorInGames = v);
         _addFile.Click += (_, _) =>
         {
-            using var dlg = new OpenFileDialog
-            {
-                Title = "Spiel auswählen",
-                Filter = "Programme (*.exe)|*.exe",
-            };
-            if (dlg.ShowDialog(this) == DialogResult.OK) AddGame(Path.GetFileName(dlg.FileName));
+            var exe = PickExe("Spiel auswählen");
+            if (exe != null) AddGame(exe);
         };
-
-        _addRunning.Click += (_, _) =>
-        {
-            var menu = new ContextMenuStrip();
-            var cfg = _cfg();
-            foreach (var exe in _runningExes().Where(e => !cfg.IsGame(e)).OrderBy(e => e))
-            {
-                var name = exe;
-                menu.Items.Add(name, null, (_, _) => AddGame(name));
-            }
-            if (menu.Items.Count == 0) menu.Items.Add(new ToolStripMenuItem("Keine weiteren Programme offen") { Enabled = false });
-            menu.Show(_addRunning, new Point(0, _addRunning.Height));
-        };
-
-        _remove.Click += (_, _) => RemoveSelected();
-        _games.KeyDown += (_, e) => { if (e.KeyCode == Keys.Delete) RemoveSelected(); };
+        _addRunning.Click += (_, _) => ShowRunningMenu(_addRunning, exe => !_cfg().IsGame(exe), AddGame);
+        _remove.Click += (_, _) => RemoveSelectedGame();
+        _games.KeyDown += (_, e) => { if (e.KeyCode == Keys.Delete) RemoveSelectedGame(); };
         _games.SelectedIndexChanged += (_, _) => _remove.Enabled = _games.SelectedIndex >= 0;
 
+        // Unten
         _autostart.CheckedChanged += (_, _) => { if (!_loading) Autostart.Set(_autostart.Checked); };
-        _autoUpdate.CheckedChanged += (_, _) => { if (!_loading) { _cfg().AutoUpdate = _autoUpdate.Checked; Changed(); } };
+        Bind(_autoUpdate, v => _cfg().AutoUpdate = v);
         _checkUpdate.Click += (_, _) => UpdateCheckRequested?.Invoke();
     }
+
+    private void Bind(CheckBox box, Action<bool> apply) =>
+        box.CheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            apply(box.Checked);
+            Changed();
+        };
 
     private void Changed()
     {
@@ -296,6 +388,98 @@ internal sealed class SettingsForm : Form
         _debounce.Start();
     }
 
+    private string? PickExe(string title)
+    {
+        using var dlg = new OpenFileDialog { Title = title, Filter = "Programme (*.exe)|*.exe" };
+        return dlg.ShowDialog(this) == DialogResult.OK ? Path.GetFileName(dlg.FileName) : null;
+    }
+
+    private void ShowRunningMenu(Control anchor, Func<string, bool> include, Action<string> add)
+    {
+        var menu = new ContextMenuStrip();
+        foreach (var exe in _runningExes().Where(include).OrderBy(e => e))
+        {
+            var name = exe;
+            menu.Items.Add(name, null, (_, _) => add(name));
+        }
+        if (menu.Items.Count == 0)
+            menu.Items.Add(new ToolStripMenuItem("Keine weiteren Programme offen") { Enabled = false });
+        menu.Closed += (_, _) => BeginInvoke(new Action(menu.Dispose));
+        menu.Show(anchor, new Point(0, anchor.Height));
+    }
+
+    // ---- Programme ----
+
+    private AppRule? SelectedRule() =>
+        _rules.SelectedItems.Count == 1 ? _rules.SelectedItems[0].Tag as AppRule : null;
+
+    private void AddRule(string exe)
+    {
+        var cfg = _cfg();
+        exe = AppConfig.Normalize(exe);
+        var rule = cfg.FindRule(exe);
+        if (rule == null)
+        {
+            // Standard: die Hälfte, die nicht für Spiele reserviert ist
+            rule = new AppRule { Exe = exe, Side = cfg.GamesOnLeft ? "Right" : "Left" };
+            cfg.AppRules.Add(rule);
+        }
+        ReloadRules(rule);
+        Changed();
+        RuleChanged?.Invoke(exe);
+    }
+
+    private void SetRuleSide(AppRule rule, bool left)
+    {
+        rule.Side = left ? "Left" : "Right";
+        ReloadRules(rule);
+        Changed();
+        RuleChanged?.Invoke(rule.Exe);
+    }
+
+    private void RemoveSelectedRule()
+    {
+        if (SelectedRule() is not { } rule) return;
+        _cfg().AppRules.Remove(rule);
+        ReloadRules(null);
+        Changed();
+    }
+
+    private void ReloadRules(AppRule? select)
+    {
+        bool wasLoading = _loading;
+        _loading = true;
+        try
+        {
+            _rules.BeginUpdate();
+            _rules.Items.Clear();
+            foreach (var r in _cfg().AppRules.OrderBy(r => r.Exe, StringComparer.OrdinalIgnoreCase))
+            {
+                var item = new ListViewItem(new[] { r.Exe, r.OnLeft ? "Links" : "Rechts" }) { Tag = r };
+                _rules.Items.Add(item);
+                if (ReferenceEquals(r, select)) item.Selected = true;
+            }
+            _rules.EndUpdate();
+            UpdateRuleControls();
+        }
+        finally
+        {
+            _loading = wasLoading;
+        }
+    }
+
+    private void UpdateRuleControls()
+    {
+        var rule = SelectedRule();
+        _ruleRemove.Enabled = _ruleSide.Enabled = _ruleSideLabel.Enabled = rule != null;
+        bool wasLoading = _loading;
+        _loading = true;
+        _ruleSide.SelectedIndex = rule == null ? -1 : rule.OnLeft ? 0 : 1;
+        _loading = wasLoading;
+    }
+
+    // ---- Spiele ----
+
     private void AddGame(string exe)
     {
         var cfg = _cfg();
@@ -305,7 +489,7 @@ internal sealed class SettingsForm : Form
         Changed();
     }
 
-    private void RemoveSelected()
+    private void RemoveSelectedGame()
     {
         if (_games.SelectedItem is not string exe) return;
         _cfg().Games.RemoveAll(g => AppConfig.Normalize(g) == exe);
@@ -335,6 +519,9 @@ internal sealed class SettingsForm : Form
             UpdateSplitLabel();
             _maximize.Checked = cfg.InterceptMaximize;
             _halfFull.Checked = cfg.HalfFullscreen;
+            _winArrows.Checked = cfg.WinArrowKeys;
+            _dragDock.Checked = cfg.DragDock;
+            _restoreLayout.Checked = cfg.RestoreLayout;
             _ownBar.Checked = cfg.HideWindowsTaskbar;
             _barSide.SelectedIndex = cfg.BarOnLeft && cfg.BarOnRight ? 0 : cfg.BarOnLeft ? 1 : 2;
             _barHeight.Value = Math.Clamp(cfg.TaskbarHeight, (int)_barHeight.Minimum, (int)_barHeight.Maximum);
@@ -346,6 +533,7 @@ internal sealed class SettingsForm : Form
             _autostart.Checked = Autostart.IsEnabled;
             _autoUpdate.Checked = cfg.AutoUpdate;
             ReloadGames();
+            ReloadRules(SelectedRule());
             UpdateEnabled();
         }
         finally

@@ -13,7 +13,28 @@ internal sealed class ZoneManager : IDisposable
     private readonly Func<AppConfig> _cfg;
     private readonly GameManager _games;
     private readonly Native.WinEventDelegate _locDelegate;
+    private readonly Native.WinEventDelegate _moveDelegate;
+    private readonly Native.WinEventDelegate _showDelegate;
     private readonly IntPtr _hook;
+    private readonly IntPtr _moveHook;
+    private readonly IntPtr _showHook;
+
+    private const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
+    private const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
+    private const uint EVENT_OBJECT_SHOW = 0x8002;
+
+    // Ziehen zum Andocken
+    private readonly System.Windows.Forms.Timer _dragTimer = new() { Interval = 30 };
+    private readonly SnapPreview _preview = new();
+    private IntPtr _dragWin;
+    private Rectangle? _dragTarget;
+    private readonly Dictionary<IntPtr, (Rectangle zone, DateTime at)> _dropTarget = new();
+
+    // Programm-Regeln (immer auf einer Hälfte öffnen)
+    private readonly HashSet<IntPtr> _ruleDone = new();
+
+    // Layout-Schnappschuss (Standby / Monitor-Aus)
+    private Dictionary<IntPtr, Rectangle> _snapshot = new();
 
     private readonly HashSet<IntPtr> _zoomed = new();
     private readonly Dictionary<IntPtr, bool> _lastSide = new();       // zuletzt links (true) / rechts
@@ -31,6 +52,13 @@ internal sealed class ZoneManager : IDisposable
         _locDelegate = OnLocationChange;
         _hook = Native.SetWinEventHook(Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_LOCATIONCHANGE,
             IntPtr.Zero, _locDelegate, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+        _moveDelegate = OnMoveSize;
+        _moveHook = Native.SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND,
+            IntPtr.Zero, _moveDelegate, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+        _showDelegate = OnShow;
+        _showHook = Native.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
+            IntPtr.Zero, _showDelegate, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+        _dragTimer.Tick += (_, _) => OnDragTick();
     }
 
     private void OnLocationChange(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
@@ -164,7 +192,11 @@ internal sealed class ZoneManager : IDisposable
                 return;
             }
 
-            Dock(h, _layout().WorkFor(Win.Center(normal)), normal);
+            // Direkt nach dem Ziehen an den oberen Rand gilt die Hälfte unter der Maus
+            var target = _dropTarget.TryGetValue(h, out var drop) && (DateTime.UtcNow - drop.at).TotalSeconds < 2
+                ? drop.zone
+                : _layout().WorkFor(Win.Center(normal));
+            Dock(h, target, normal);
         }
         finally
         {
@@ -184,6 +216,222 @@ internal sealed class ZoneManager : IDisposable
         if (Win.IsCloaked(h)) return false;
         if (_games.IsGameWindow(h)) return false;
         return !_cfg().IsIgnored(Win.ExeName(h));
+    }
+
+    // ---------------- Win+Pfeiltasten ----------------
+
+    /// <summary>Gibt es ein passendes Fenster im Vordergrund? (Sonst bleibt Win+Pfeil bei Windows.)</summary>
+    public bool CanHandleWinArrow() => _cfg().WinArrowKeys && ForegroundCandidate() != IntPtr.Zero;
+
+    /// <summary>
+    /// Win+← / Win+→: auf die Hälfte · Win+↑: auf der aktuellen Hälfte maximieren ·
+    /// Win+↓: angedockt → ursprüngliche Größe, sonst minimieren.
+    /// </summary>
+    public void HandleWinArrow(Keys key)
+    {
+        var h = ForegroundCandidate();
+        if (h == IntPtr.Zero) return;
+        var lay = _layout();
+        bool onLeft = Win.Center(Win.VisibleRect(h)).X < lay.SplitX;
+        switch (key)
+        {
+            case Keys.Left:
+                DockWindow(h, true);
+                break;
+            case Keys.Right:
+                DockWindow(h, false);
+                break;
+            case Keys.Up:
+                if (!IsDocked(h)) DockWindow(h, onLeft);
+                break;
+            case Keys.Down:
+                if (IsDocked(h) && _original.TryGetValue(h, out var orig)) Undock(h, orig);
+                else Native.ShowWindow(h, Native.SW_MINIMIZE);
+                break;
+        }
+    }
+
+    // ---------------- Ziehen zum Andocken ----------------
+
+    private void OnMoveSize(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != Native.OBJID_WINDOW || idChild != 0 || h == IntPtr.Zero) return;
+        if (ev == EVENT_SYSTEM_MOVESIZESTART)
+        {
+            if (!_cfg().DragDock || !IsEligible(h)) return;
+            _dragWin = h;
+            _dragTarget = null;
+            _dragTimer.Start();
+        }
+        else if (ev == EVENT_SYSTEM_MOVESIZEEND)
+        {
+            if (h == _dragWin) EndDrag(h);
+            else _ = CorrectWindowsSnap(h);
+        }
+    }
+
+    private void OnDragTick()
+    {
+        if (_dragWin == IntPtr.Zero || !Native.IsWindow(_dragWin))
+        {
+            StopDrag();
+            return;
+        }
+        // Maustaste losgelassen, ohne dass MOVESIZEEND kam → aufräumen
+        if ((Native.GetAsyncKeyState(0x01) & 0x8000) == 0 && (Native.GetAsyncKeyState(0x02) & 0x8000) == 0)
+        {
+            EndDrag(_dragWin);
+            return;
+        }
+
+        var lay = _layout();
+        var p = Cursor.Position;
+        Rectangle? target = lay.Monitor.Contains(p) && p.Y <= lay.Monitor.Top + 8 ? lay.WorkFor(p) : null;
+        if (target == _dragTarget) return;
+        _dragTarget = target;
+        if (target is { } t) _preview.ShowAt(t, _dragWin);
+        else _preview.HideNow();
+    }
+
+    private void StopDrag()
+    {
+        _dragTimer.Stop();
+        _preview.HideNow();
+        _dragWin = IntPtr.Zero;
+        _dragTarget = null;
+    }
+
+    private void EndDrag(IntPtr h)
+    {
+        var target = _dragTarget;
+        StopDrag();
+        if (target is { } zone)
+        {
+            _dropTarget[h] = (zone, DateTime.UtcNow);
+            _ = DockAfterDrop(h, zone);
+        }
+        else
+        {
+            _ = CorrectWindowsSnap(h);
+        }
+    }
+
+    private async Task DockAfterDrop(IntPtr h, Rectangle zone)
+    {
+        await Task.Delay(80); // Windows' eigenes Einrasten (oben = maximieren) erst abschließen lassen
+        if (!Native.IsWindow(h) || _busy.Contains(h)) return;
+        if (Native.IsZoomed(h)) return; // Maximieren-Abfang übernimmt mit dem gemerkten Ziel
+        Dock(h, zone);
+    }
+
+    /// <summary>
+    /// Windows rastet Fenster am linken/rechten Bildschirmrand auf die halbe Monitorbreite ein –
+    /// das passt nicht genau zur eigenen Aufteilung/Taskleiste. Solche Fenster auf die Hälfte legen.
+    /// </summary>
+    private async Task CorrectWindowsSnap(IntPtr h)
+    {
+        if (!_cfg().DragDock) return;
+        await Task.Delay(150);
+        if (!Native.IsWindow(h) || Native.IsZoomed(h) || Native.IsIconic(h) || !IsEligible(h)) return;
+
+        var lay = _layout();
+        var wa = new Native.RECT();
+        Native.SystemParametersInfo(Native.SPI_GETWORKAREA, 0, ref wa, 0);
+        var work = wa.ToRectangle();
+        int half = lay.Monitor.Width / 2;
+        var winLeft = new Rectangle(lay.Monitor.Left, work.Top, half, work.Height);
+        var winRight = new Rectangle(lay.Monitor.Right - half, work.Top, half, work.Height);
+
+        var r = Win.VisibleRect(h);
+        Rectangle? target = Win.Near(r, winLeft, 24) ? lay.WorkFor(true)
+            : Win.Near(r, winRight, 24) ? lay.WorkFor(false)
+            : null;
+        // Passt schon genau (z. B. 50/50 mit Windows-Taskleiste) → nichts tun
+        if (target is { } t && !Win.Near(r, t, 4)) Dock(h, t);
+    }
+
+    // ---------------- Programme immer auf einer Hälfte ----------------
+
+    private void OnShow(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != Native.OBJID_WINDOW || idChild != 0 || h == IntPtr.Zero) return;
+        if (_cfg().AppRules.Count == 0 || _ruleDone.Contains(h)) return;
+        if (Native.GetAncestor(h, Native.GA_ROOT) != h) return;
+        if (_cfg().FindRule(Win.ExeName(h)) == null) return;
+        _ = ApplyRuleSoon(h);
+    }
+
+    private async Task ApplyRuleSoon(IntPtr h)
+    {
+        // Programme setzen ihre gespeicherte Position oft erst kurz nach dem Anzeigen
+        foreach (int delay in new[] { 400, 1100 })
+        {
+            await Task.Delay(delay);
+            if (!Native.IsWindow(h)) return;
+            var rule = _cfg().FindRule(Win.ExeName(h));
+            if (rule == null || !Win.IsAppWindow(h) || !IsEligible(h)) continue;
+            var zone = _layout().WorkFor(rule.OnLeft);
+            if (IsDocked(h) && _zoneOf.TryGetValue(h, out var z) && z == zone) continue;
+            if (Native.IsIconic(h)) continue;
+            Dock(h, zone);
+            _ruleDone.Add(h);
+        }
+    }
+
+    /// <summary>
+    /// Regeln auf bereits offene Fenster anwenden (beim Start bzw. wenn eine Regel neu/geändert ist).
+    /// </summary>
+    public void ApplyRules(string? onlyExe = null)
+    {
+        var cfg = _cfg();
+        if (cfg.AppRules.Count == 0) return;
+        var list = new List<IntPtr>();
+        Native.EnumWindows((h, _) =>
+        {
+            if (Win.IsAppWindow(h) && !Native.IsIconic(h)) list.Add(h);
+            return true;
+        }, IntPtr.Zero);
+
+        foreach (var h in list)
+        {
+            var exe = Win.ExeName(h);
+            if (onlyExe != null && AppConfig.Normalize(exe) != AppConfig.Normalize(onlyExe)) continue;
+            var rule = cfg.FindRule(exe);
+            if (rule == null || !IsEligible(h)) continue;
+            Dock(h, _layout().WorkFor(rule.OnLeft));
+            _ruleDone.Add(h);
+        }
+    }
+
+    // ---------------- Layout merken / wiederherstellen ----------------
+
+    /// <summary>Positionen aller normalen Fenster merken (nur bei intaktem Monitor aufrufen).</summary>
+    public void TakeSnapshot()
+    {
+        var snap = new Dictionary<IntPtr, Rectangle>();
+        Native.EnumWindows((h, _) =>
+        {
+            if (Win.IsAppWindow(h) && !Native.IsIconic(h) && !Native.IsZoomed(h) && !_games.IsGameWindow(h))
+                snap[h] = Win.Rect(h);
+            return true;
+        }, IntPtr.Zero);
+        _snapshot = snap;
+    }
+
+    /// <summary>Verschobene Fenster an ihre gemerkte Position zurücksetzen. Gibt die Anzahl zurück.</summary>
+    public int RestoreSnapshot()
+    {
+        int moved = 0;
+        foreach (var (h, r) in _snapshot.ToList())
+        {
+            if (!Native.IsWindow(h) || Native.IsIconic(h) || Native.IsZoomed(h)) continue;
+            if (_halfFull.ContainsKey(h)) continue;
+            if (Win.Rect(h) == r) continue;
+            Native.SetWindowPos(h, IntPtr.Zero, r.X, r.Y, r.Width, r.Height,
+                Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER);
+            moved++;
+        }
+        return moved;
     }
 
     // ---- Koordinaten: WINDOWPLACEMENT nutzt Arbeitsbereichs-Koordinaten ----
@@ -307,7 +555,8 @@ internal sealed class ZoneManager : IDisposable
         var lay = _layout();
         foreach (var (h, zone) in _zoneOf.ToList())
         {
-            if (!Native.IsWindow(h)) continue;
+            // nur Fenster, die noch angedockt sind (weggezogene nicht zurückholen)
+            if (!Native.IsWindow(h) || !IsDocked(h)) continue;
             Dock(h, lay.WorkFor(Win.Center(zone)));
         }
     }
@@ -323,10 +572,16 @@ internal sealed class ZoneManager : IDisposable
         foreach (var h in _lastSide.Keys.Where(k => !Native.IsWindow(k)).ToList()) _lastSide.Remove(h);
         foreach (var h in _halfFull.Keys.Where(k => !Native.IsWindow(k)).ToList()) _halfFull.Remove(h);
         foreach (var h in _fullFix.Keys.Where(k => !Native.IsWindow(k)).ToList()) _fullFix.Remove(h);
+        foreach (var h in _dropTarget.Keys.Where(k => !Native.IsWindow(k)).ToList()) _dropTarget.Remove(h);
+        _ruleDone.RemoveWhere(h => !Native.IsWindow(h));
     }
 
     public void Dispose()
     {
         if (_hook != IntPtr.Zero) Native.UnhookWinEvent(_hook);
+        if (_moveHook != IntPtr.Zero) Native.UnhookWinEvent(_moveHook);
+        if (_showHook != IntPtr.Zero) Native.UnhookWinEvent(_showHook);
+        _dragTimer.Stop();
+        _preview.Dispose();
     }
 }

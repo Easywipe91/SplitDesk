@@ -5,38 +5,30 @@ namespace SplitDesk;
 /// <summary>Programmsymbol: zwei Rechtecke (linke Hälfte blau).</summary>
 internal static class AppIcon
 {
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool DestroyIcon(IntPtr hIcon);
-
-    /// <summary>Liefert jedes Mal eine eigene Kopie, damit Tray und Fenster sich nicht gegenseitig stören.</summary>
-    public static Icon Get()
+    /// <summary>
+    /// Programmsymbol aus der eingebetteten .ico (alle Größen). Liefert jedes Mal eine eigene Kopie,
+    /// damit Tray und Fenster sich nicht gegenseitig stören. Ohne Größe: alle Größen (für Fenster).
+    /// </summary>
+    public static Icon Get(int size = 0)
     {
         try
         {
-            using var bmp = new Bitmap(32, 32);
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.Clear(Color.Transparent);
-                using var left = new SolidBrush(Color.FromArgb(76, 160, 255));
-                using var right = new SolidBrush(Color.FromArgb(150, 150, 160));
-                g.FillRectangle(left, 1, 7, 14, 18);
-                g.FillRectangle(right, 17, 7, 14, 18);
-            }
-            IntPtr h = bmp.GetHicon();
-            try
-            {
-                using var tmp = Icon.FromHandle(h);
-                return (Icon)tmp.Clone(); // Kopie besitzt ihr eigenes Handle
-            }
-            finally
-            {
-                DestroyIcon(h);
-            }
+            using var stream = typeof(AppIcon).Assembly.GetManifestResourceStream("SplitDesk.ico");
+            if (stream != null)
+                return size > 0 ? new Icon(stream, size, size) : new Icon(stream);
         }
-        catch
+        catch (Exception ex)
         {
-            return (Icon)SystemIcons.Application.Clone();
+            Log.Write("Programmsymbol: " + ex.Message);
         }
+        return (Icon)SystemIcons.Application.Clone();
+    }
+
+    /// <summary>Symbol als Bitmap (z. B. für Menüs).</summary>
+    public static Bitmap AsBitmap(int size)
+    {
+        using var ico = Get(size);
+        return ico.ToBitmap();
     }
 }
 

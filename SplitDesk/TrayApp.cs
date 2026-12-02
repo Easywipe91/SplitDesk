@@ -25,6 +25,13 @@ internal sealed class TrayApp : ApplicationContext
     private bool _cleanedUp;
 
     private readonly System.Windows.Forms.Timer _updateTimer = new();
+    private KeyboardHook? _keys;
+
+    // Layout merken/wiederherstellen (Standby, Monitor-Aus)
+    private Rectangle _goodMonitor;
+    private DateTime _mismatchSince = DateTime.MaxValue;
+    private DateTime _noSnapshotUntil = DateTime.MinValue;
+    private DateTime _lastSnapshot = DateTime.MinValue;
     private bool _updating;
     private string _updateText = $"Version {Updater.Current.ToString(3)}";
 
@@ -79,7 +86,7 @@ internal sealed class TrayApp : ApplicationContext
 
         _tray = new NotifyIcon
         {
-            Icon = AppIcon.Get(),
+            Icon = AppIcon.Get(SystemInformation.SmallIconSize.Width),
             Text = "SplitDesk",
             Visible = true,
             ContextMenuStrip = BuildMenu(),
@@ -88,6 +95,25 @@ internal sealed class TrayApp : ApplicationContext
 
         RegisterHotkeys();
         _zones.DockExistingMaximized();
+        _zones.ApplyRules(); // Programme mit fester Hälfte (auch nach einem Neustart)
+
+        // Win+Pfeiltasten: nur abfangen, wenn ein passendes Fenster vorne ist
+        _keys = new KeyboardHook
+        {
+            WinArrow = key =>
+            {
+                if (!_zones.CanHandleWinArrow()) return false;
+                _bar.BeginInvoke(new Action(() =>
+                {
+                    // "Maskentaste", damit Windows beim Loslassen von Win nicht das Startmenü öffnet
+                    Win.Tap(0xE8);
+                    _zones.HandleWinArrow(key);
+                }));
+                return true;
+            },
+        };
+
+        _goodMonitor = Screen.PrimaryScreen!.Bounds;
 
         _timer = new System.Windows.Forms.Timer { Interval = 750 };
         _timer.Tick += (_, _) => OnTick();
@@ -95,6 +121,7 @@ internal sealed class TrayApp : ApplicationContext
 
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.SessionEnding += OnSessionEnding;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         // Zweiter Programmstart öffnet die Einstellungen dieser Instanz
         if (showSignal != null)
@@ -183,6 +210,11 @@ internal sealed class TrayApp : ApplicationContext
             _settings = new SettingsForm(() => _cfg, RunningExes);
             _settings.SettingsChanged += OnSettingsChanged;
             _settings.UpdateCheckRequested += () => _ = CheckForUpdates(manual: true);
+            _settings.RuleChanged += exe =>
+            {
+                _cfg.Save();
+                _zones.ApplyRules(exe); // sofort auf offene Fenster anwenden
+            };
         }
 
         if (!_settings.Visible)
@@ -256,6 +288,7 @@ internal sealed class TrayApp : ApplicationContext
                 bar.UpdateClock();
             }
             _zones.Prune();
+            SnapshotIfStable();
             Win.PruneCache();
             UpdateStatus();
         }
@@ -314,8 +347,70 @@ internal sealed class TrayApp : ApplicationContext
 
     private void OnDisplayChanged(object? sender, EventArgs e)
     {
-        if (_bar.InvokeRequired) _bar.BeginInvoke(new Action(ApplyNewLayout));
-        else ApplyNewLayout();
+        _bar.BeginInvoke(new Action(() =>
+        {
+            _noSnapshotUntil = DateTime.UtcNow.AddSeconds(10);
+            ApplyNewLayout();
+            _ = RestoreLayoutSoon(2000, 3000);
+        }));
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        _bar.BeginInvoke(new Action(() =>
+        {
+            if (e.Mode == PowerModes.Suspend)
+            {
+                SnapshotIfStable(force: true);
+                _noSnapshotUntil = DateTime.MaxValue; // bis zum Aufwachen nichts mehr überschreiben
+            }
+            else if (e.Mode == PowerModes.Resume)
+            {
+                _noSnapshotUntil = DateTime.UtcNow.AddSeconds(15);
+                _ = RestoreLayoutSoon(3000, 4000);
+            }
+        }));
+    }
+
+    // ---------------- Layout merken / wiederherstellen ----------------
+
+    /// <summary>
+    /// Alle paar Sekunden die Fensterpositionen merken – aber nur, wenn der Monitor in seiner
+    /// normalen Auflösung läuft (sonst würden wir das "verrutschte" Layout speichern).
+    /// </summary>
+    private void SnapshotIfStable(bool force = false)
+    {
+        if (!_cfg.RestoreLayout) return;
+        var now = DateTime.UtcNow;
+        var bounds = Screen.PrimaryScreen!.Bounds;
+
+        if (bounds != _goodMonitor)
+        {
+            // Dauerhaft andere Auflösung (z. B. bewusst umgestellt) → nach 60 s übernehmen
+            if (_mismatchSince == DateTime.MaxValue) _mismatchSince = now;
+            if ((now - _mismatchSince).TotalSeconds < 60) return;
+            _goodMonitor = bounds;
+        }
+        _mismatchSince = DateTime.MaxValue;
+
+        if (!force && (now < _noSnapshotUntil || (now - _lastSnapshot).TotalSeconds < 4)) return;
+        _zones.TakeSnapshot();
+        _lastSnapshot = now;
+    }
+
+    private async Task RestoreLayoutSoon(params int[] delays)
+    {
+        if (!_cfg.RestoreLayout) return;
+        foreach (var d in delays)
+        {
+            await Task.Delay(d);
+            if (_cleanedUp) return;
+            if (Screen.PrimaryScreen!.Bounds != _goodMonitor) continue; // Monitor noch nicht zurück
+            int moved = _zones.RestoreSnapshot();
+            _zones.Relayout();
+            if (moved > 0) Log.Write($"Layout wiederhergestellt: {moved} Fenster");
+        }
+        _noSnapshotUntil = DateTime.UtcNow.AddSeconds(3);
     }
 
     private void OnSessionEnding(object? sender, SessionEndingEventArgs e) => Cleanup();
@@ -453,6 +548,7 @@ internal sealed class TrayApp : ApplicationContext
         try { _updateTimer.Stop(); } catch { }
         try { _showWait?.Unregister(null); } catch { }
         try { _games?.Dispose(); } catch { }
+        try { _keys?.Dispose(); } catch { }
         try { _zones?.Dispose(); } catch { }
         try { _trayHost.Stop(); } catch { }
         try { _hider.Restore(); } catch { }
@@ -470,6 +566,7 @@ internal sealed class TrayApp : ApplicationContext
         Cleanup();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         SystemEvents.SessionEnding -= OnSessionEnding;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         if (_settings != null)
         {
             _settings.AllowClose = true;

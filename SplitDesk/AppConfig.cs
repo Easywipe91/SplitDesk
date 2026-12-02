@@ -44,6 +44,21 @@ internal sealed class AppConfig
     /// <summary>Vollbild (z. B. YouTube, F11) nur auf der Hälfte, auf der das Fenster liegt.</summary>
     public bool HalfFullscreen { get; set; } = true;
 
+    /// <summary>Win+Pfeiltasten docken an die Hälften statt an den ganzen Monitor.</summary>
+    public bool WinArrowKeys { get; set; } = true;
+
+    /// <summary>Fenster an den oberen Rand ziehen = auf der Hälfte maximieren (mit Vorschau).</summary>
+    public bool DragDock { get; set; } = true;
+
+    /// <summary>Fensterpositionen nach Standby / Monitor-Aus wiederherstellen.</summary>
+    public bool RestoreLayout { get; set; } = true;
+
+    /// <summary>Programme, die sich immer auf einer bestimmten Hälfte öffnen.</summary>
+    public List<AppRule> AppRules { get; set; } = new();
+
+    public AppRule? FindRule(string exe) =>
+        exe.Length == 0 ? null : AppRules.FirstOrDefault(r => Normalize(r.Exe) == Normalize(exe));
+
     /// <summary>Neue Versionen automatisch von GitHub laden und installieren.</summary>
     public bool AutoUpdate { get; set; } = true;
 
@@ -143,4 +158,16 @@ internal sealed class PinEntry
 {
     public string Path { get; set; } = "";
     public string Name { get; set; } = "";
+}
+
+/// <summary>Ein Programm öffnet sich immer auf dieser Hälfte.</summary>
+internal sealed class AppRule
+{
+    public string Exe { get; set; } = "";
+
+    /// <summary>"Left" oder "Right".</summary>
+    public string Side { get; set; } = "Left";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool OnLeft => !Side.Equals("Right", StringComparison.OrdinalIgnoreCase);
 }

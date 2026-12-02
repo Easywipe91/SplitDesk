@@ -28,17 +28,33 @@ Ergebnis: `out\SplitDesk.exe` (braucht die .NET 8 Desktop Runtime).
 3. `SplitDesk.exe` starten – das Einstellungsfenster öffnet sich. Dort Autostart („im Hintergrund“), Aufteilung, Taskleiste und gespeicherte Spiele einstellen. Später: Doppelklick aufs Tray-Symbol (zwei Rechtecke) oder die .exe einfach nochmal starten.
 4. Spiel starten, im Spiel **Fenstermodus/Randlos mit 2560×1440** wählen, dann **Strg+Alt+G** drücken → Spiel wird dauerhaft gemerkt.
 
+## Fenster auf die Hälften legen
+
+- **Win+← / Win+→** – aktives Fenster auf die linke/rechte Hälfte (ersetzt das Windows-Andocken)
+- **Win+↑** – auf der aktuellen Hälfte maximieren · **Win+↓** – ursprüngliche Größe bzw. minimieren
+- **Ziehen an den oberen Rand** – Vorschau der Hälfte, beim Loslassen dort maximiert
+- **Am linken/rechten Bildschirmrand ablegen** – landet passgenau auf der äußeren Hälfte
+- **Programme fest zuweisen** – Einstellungen → „Programme“: z. B. Discord immer rechts (auch nach Neustart)
+- **Layout wiederherstellen** – nach Standby oder Monitor-Aus wandern die Fenster zurück an ihren Platz
+
 ## Hotkeys
 
 | Taste | Aktion |
 |---|---|
+| Win+← / → | Aktives Fenster auf linke/rechte Hälfte |
+| Win+↑ / ↓ | Auf Hälfte maximieren / ursprüngliche Größe bzw. minimieren |
 | Strg+Alt+← / → | Aktives Fenster auf linke/rechte Hälfte |
 | Strg+Alt+↑ | Auf Hälfte maximieren / zurück |
 | Strg+Alt+↓ | Ursprüngliche Größe |
 | Strg+Alt+G | Aktives Programm als Spiel an/aus |
 | Strg+Alt+C | Maus im Spiel festhalten an/aus |
+| Win+1 … 9 | App an Position 1–9 (eigene Taskleiste) |
 
-Taskleiste: Klick = aktivieren/minimieren, Mittelklick = schließen, Rechtsklick = andocken/schließen. `˄` zeigt kurz die Windows-Taskleiste (für Tray-Symbole). Klick auf die Uhr = Kalender/Benachrichtigungen.
+## Updates
+
+SplitDesk prüft 20 s nach dem Start und danach alle 6 Stunden auf eine neue Version (GitHub-Releases),
+lädt sie, ersetzt sich selbst und startet neu – nie während ein Spiel läuft. Abschaltbar in den Einstellungen.
+Die .exe sollte in einem Ordner liegen, in den sie schreiben darf (nicht unter „Programme“).
 
 ## Konfiguration
 
