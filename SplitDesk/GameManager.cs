@@ -112,7 +112,7 @@ internal sealed class GameManager : IDisposable
     }
 
     /// <summary>Sagt der Windows-Taskleiste, dass dieses Fenster "Vollbild" ist.</summary>
-    private void MarkFullscreen(IntPtr h)
+    public void MarkFullscreen(IntPtr h)
     {
         try
         {

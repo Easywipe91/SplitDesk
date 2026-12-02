@@ -79,7 +79,7 @@ internal sealed class ZoneManager : IDisposable
             // Normale Lage merken, damit wir später wissen, auf welche Hälfte das Vollbild gehört
             if (r.Width > 0 && r.Width < lay.Monitor.Width)
                 _lastSide[h] = Win.Center(r).X < lay.SplitX;
-            if (_halfFull.TryGetValue(h, out var side) && r != (side ? lay.LeftZone : lay.RightZone))
+            if (!_fullFix.ContainsKey(h) && _halfFull.TryGetValue(h, out var side) && r != (side ? lay.LeftZone : lay.RightZone))
                 _halfFull.Remove(h); // Vollbild verlassen
             return false;
         }
@@ -87,17 +87,55 @@ internal sealed class ZoneManager : IDisposable
         if (!_cfg().HalfFullscreen) return false;
         if (Win.IsOwnProcess(h) || Win.IsShellWindow(h) || (Win.ExStyle(h) & Native.WS_EX_TOOLWINDOW) != 0) return false;
         if (_cfg().IsIgnored(Win.ExeName(h))) return false;
-        if (_fullFix.TryGetValue(h, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 120) return true;
+        if (_halfFull.ContainsKey(h) && _fullFix.ContainsKey(h)) return true; // Nachkorrektur läuft schon
 
         bool left = _lastSide.TryGetValue(h, out var l) ? l : Cursor.Position.X < lay.SplitX;
-        if (!_halfFull.ContainsKey(h))
-            Log.Write($"Vollbild auf Hälfte: {Win.ExeName(h)} {Win.ClassName(h)} zoomed={Native.IsZoomed(h)} → {(left ? "links" : "rechts")}");
-        var zone = left ? lay.LeftZone : lay.RightZone;
+        Log.Write($"Vollbild auf Hälfte: {Win.ExeName(h)} {Win.ClassName(h)} zoomed={Native.IsZoomed(h)} → {(left ? "links" : "rechts")}");
         _halfFull[h] = left;
         _fullFix[h] = DateTime.UtcNow;
-        Native.SetWindowPos(h, IntPtr.Zero, zone.X, zone.Y, zone.Width, zone.Height,
-            Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_ASYNCWINDOWPOS);
+        _ = KeepOnHalf(h, left);
         return true;
+    }
+
+    /// <summary>
+    /// Browser stellen ihr Vollbild nach dem ersten Verkleinern oft noch einmal auf den ganzen Monitor
+    /// (Übergangsanimation). Deshalb ~2 s lang immer wieder auf die Hälfte legen, bis es liegen bleibt.
+    /// </summary>
+    private async Task KeepOnHalf(IntPtr h, bool left)
+    {
+        try
+        {
+            _games.MarkFullscreen(h); // Windows-Taskleiste legt sich dahinter
+            int stable = 0;
+            for (int i = 0; i < 40 && stable < 6; i++)
+            {
+                if (!Native.IsWindow(h) || !_halfFull.ContainsKey(h)) return;
+                var lay = _layout();
+                var zone = left ? lay.LeftZone : lay.RightZone;
+                var r = Win.Rect(h);
+                if (r == zone)
+                {
+                    stable++;
+                }
+                else if (r.Contains(lay.Monitor) || r.Width > zone.Width)
+                {
+                    stable = 0;
+                    Native.SetWindowPos(h, IntPtr.Zero, zone.X, zone.Y, zone.Width, zone.Height,
+                        Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_FRAMECHANGED);
+                }
+                else
+                {
+                    _halfFull.Remove(h); // Vollbild wurde verlassen
+                    return;
+                }
+                await Task.Delay(50);
+            }
+            if (stable < 6) Log.Write($"Vollbild: {Win.ExeName(h)} wehrt sich gegen die Hälfte");
+        }
+        finally
+        {
+            _fullFix.Remove(h);
+        }
     }
 
     /// <summary>Fenster ist gerade "Vollbild auf einer Hälfte" (Leiste dort soll dahinter).</summary>

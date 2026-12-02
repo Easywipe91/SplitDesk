@@ -66,8 +66,11 @@ internal sealed class AppConfig
         AllowTrailingCommas = true,
     };
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool BarOnLeft => !TaskbarSide.Equals("Right", StringComparison.OrdinalIgnoreCase);
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool BarOnRight => !TaskbarSide.Equals("Left", StringComparison.OrdinalIgnoreCase);
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool GamesOnLeft => !GameSide.Equals("Right", StringComparison.OrdinalIgnoreCase);
 
     public static string Normalize(string exe)
