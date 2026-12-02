@@ -50,6 +50,12 @@ internal sealed class AppConfig
     /// <summary>Fenster an den oberen Rand ziehen = auf der Hälfte maximieren (mit Vorschau).</summary>
     public bool DragDock { get; set; } = true;
 
+    /// <summary>
+    /// Merkt sich, ob Windows' eigenes Andocken vor SplitDesk an war (wird beim Beenden
+    /// bzw. nach einem Absturz beim nächsten Start wiederhergestellt). null = nicht verändert.
+    /// </summary>
+    public bool? WindowsSnapBefore { get; set; }
+
     /// <summary>Fensterpositionen nach Standby / Monitor-Aus wiederherstellen.</summary>
     public bool RestoreLayout { get; set; } = true;
 

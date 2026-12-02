@@ -118,6 +118,7 @@ internal sealed class TrayApp : ApplicationContext
         };
 
         _goodMonitor = Screen.PrimaryScreen!.Bounds;
+        ApplyWindowsSnap();
 
         _timer = new System.Windows.Forms.Timer { Interval = 750 };
         _timer.Tick += (_, _) => OnTick();
@@ -286,9 +287,48 @@ internal sealed class TrayApp : ApplicationContext
         _settings.Activate();
     }
 
+    /// <summary>
+    /// Solange SplitDesk das Ziehen übernimmt, ist Windows' eigenes Andocken aus – sonst rasten
+    /// beide gleichzeitig ein. Der vorherige Zustand wird gemerkt und wiederhergestellt.
+    /// </summary>
+    private void ApplyWindowsSnap()
+    {
+        try
+        {
+            if (_cfg.DragDock)
+            {
+                if (_cfg.WindowsSnapBefore == null)
+                {
+                    _cfg.WindowsSnapBefore = Fx.WindowsSnapEnabled;
+                    _cfg.Save();
+                }
+                if (Fx.WindowsSnapEnabled) Fx.WindowsSnapEnabled = false;
+            }
+            else
+            {
+                RestoreWindowsSnap();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Windows-Andocken: " + ex.Message);
+        }
+    }
+
+    private void RestoreWindowsSnap()
+    {
+        if (_cfg.WindowsSnapBefore is { } before)
+        {
+            Fx.WindowsSnapEnabled = before;
+            _cfg.WindowsSnapBefore = null;
+            _cfg.Save();
+        }
+    }
+
     private void OnSettingsChanged()
     {
         _cfg.Save();
+        ApplyWindowsSnap();
         ApplyNewLayout();
         if (!_cfg.ClipCursorInGames) _games.ReleaseCursor();
         _games.Tick();
@@ -603,6 +643,7 @@ internal sealed class TrayApp : ApplicationContext
         try { _games?.Dispose(); } catch { }
         try { _keys?.Dispose(); } catch { }
         try { _zones?.Dispose(); } catch { }
+        try { RestoreWindowsSnap(); } catch { }
         try { _trayHost.Stop(); } catch { }
         try { _hider.Restore(); } catch { }
         try

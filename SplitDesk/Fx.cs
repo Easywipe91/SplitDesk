@@ -83,6 +83,20 @@ internal static class Fx
 
     // ---------------- Windows-Einstellungen ----------------
 
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    private static extern bool SpiGetBool(uint action, uint param, out int value, uint flags);
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    private static extern bool SpiSetBool(uint action, uint param, IntPtr value, uint flags);
+
+    private const uint SPI_GETWINARRANGING = 0x0082, SPI_SETWINARRANGING = 0x0083;
+
+    /// <summary>Windows' eigenes Andocken (Einrasten beim Ziehen, Andock-Layouts, Snap Assist) an?</summary>
+    public static bool WindowsSnapEnabled
+    {
+        get => !SpiGetBool(SPI_GETWINARRANGING, 0, out int v, 0) || v != 0;
+        set => SpiSetBool(SPI_SETWINARRANGING, value ? 1u : 0u, IntPtr.Zero, 0x1 | 0x2 /* UPDATEINIFILE | SENDCHANGE */);
+    }
+
     /// <summary>Taskleistensymbole mittig (Windows-11-Einstellung "Taskleistenausrichtung").</summary>
     public static bool TaskbarCentered()
     {

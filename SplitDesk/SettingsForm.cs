@@ -143,11 +143,11 @@ internal sealed class SettingsForm : Form
         Check(p, _maximize, "Maximieren füllt nur die eigene Hälfte", 56);
         Check(p, _halfFull, "Vollbild (z. B. YouTube) nur auf der eigenen Hälfte", 82);
         Check(p, _winArrows, "Win+Pfeiltasten wie bei zwei Monitoren (Hälften + Spalten)", 108);
-        Check(p, _dragDock, "Fenster an den oberen Rand ziehen: Hälfte oder Spalte wählen", 134);
+        Check(p, _dragDock, "Andocken beim Ziehen (ersetzt das Andocken von Windows)", 134);
         Check(p, _restoreLayout, "Fensterpositionen nach Standby / Monitor-Aus wiederherstellen", 160);
 
-        Hint(p, "Am linken bzw. rechten Bildschirmrand abgelegte Fenster landen ebenfalls passgenau " +
-                "auf der äußeren Hälfte.", 196);
+        Hint(p, "Ziehen: oben = Hälfte oder Spalte wählen · linker/rechter Bildschirmrand = äußere Spalte · " +
+                "kurz auf der Trennlinie verweilen = innere Spalte.", 196);
 
         _export.Text = "Einstellungen sichern …";
         Place(p, _export, 12, 246, 170, 27);

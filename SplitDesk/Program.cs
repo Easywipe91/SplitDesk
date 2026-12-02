@@ -9,6 +9,7 @@ internal static class Program
         if (args.Any(a => a.Equals("--restore", StringComparison.OrdinalIgnoreCase)))
         {
             TaskbarHider.EmergencyRestore();
+            Fx.WindowsSnapEnabled = true;
             return;
         }
 

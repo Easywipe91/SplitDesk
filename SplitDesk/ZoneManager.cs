@@ -30,6 +30,7 @@ internal sealed class ZoneManager : IDisposable
     private readonly SnapAssist _assist = new();
     private IntPtr _dragWin;
     private Rectangle? _dragTarget;
+    private DateTime? _onSplitSince;
 
     // Platz (Hälfte + ganze/linke/rechte Spalte) je angedocktem Fenster
     private readonly Dictionary<IntPtr, (bool left, SlotKind kind)> _slotOf = new();
@@ -346,6 +347,7 @@ internal sealed class ZoneManager : IDisposable
             if (!_cfg().DragDock || !IsEligible(h)) return;
             _dragWin = h;
             _dragTarget = null;
+            _onSplitSince = null;
             _dragTimer.Start();
         }
         else if (ev == EVENT_SYSTEM_MOVESIZEEND)
@@ -389,6 +391,23 @@ internal sealed class ZoneManager : IDisposable
             if (kind == null && !nearTop && p.Y > _picker.Bounds.Bottom + (int)(120 * Scale)) _picker.Hide();
         }
 
+        // Ränder wie bei zwei Monitoren: außen = äußere Spalte, Trennlinie (kurz verweilen) = innere Spalte
+        if (target == null && lay.Monitor.Contains(p))
+        {
+            int edge = (int)(6 * Scale);
+            if (p.X <= lay.Monitor.Left + edge)
+                target = lay.Slot(true, SlotKind.ColLeft);
+            else if (p.X >= lay.Monitor.Right - 1 - edge)
+                target = lay.Slot(false, SlotKind.ColRight);
+            else if (Math.Abs(p.X - lay.SplitX) <= edge)
+            {
+                _onSplitSince ??= DateTime.UtcNow;
+                if ((DateTime.UtcNow - _onSplitSince.Value).TotalMilliseconds >= 300)
+                    target = p.X < lay.SplitX ? lay.Slot(true, SlotKind.ColRight) : lay.Slot(false, SlotKind.ColLeft);
+            }
+        }
+        if (Math.Abs(p.X - lay.SplitX) > (int)(6 * Scale)) _onSplitSince = null;
+
         if (target == _dragTarget) return;
         _dragTarget = target;
         if (target is { } t) _preview.ShowAt(t, _dragWin);
@@ -408,6 +427,8 @@ internal sealed class ZoneManager : IDisposable
     {
         var target = _dragTarget;
         StopDrag();
+        Log.Write($"Ziehen beendet: {Win.ExeName(h)} → " +
+                  (target is { } tz ? (_layout().SlotOf(tz) is { } sl ? $"{(sl.left ? "links" : "rechts")}/{sl.kind}" : tz.ToString()) : "kein Ziel"));
         if (target is { } zone)
         {
             _dropTarget[h] = (zone, DateTime.UtcNow);
