@@ -70,7 +70,10 @@ internal sealed class ZoneManager : IDisposable
         if (Native.GetAncestor(h, Native.GA_ROOT) != h || !Native.IsWindowVisible(h) || Native.IsIconic(h)) return false;
         var r = Win.Rect(h);
 
-        bool coversMonitor = !Native.IsZoomed(h) && r.Contains(lay.Monitor);
+        // Vollbild = deckt den ganzen Monitor ab und hat keine Titelleiste.
+        // (Firefox/Chrome melden sich im Vollbild teils als "maximiert" – das ist egal.)
+        bool noCaption = (Win.Style(h) & Native.WS_CAPTION) != Native.WS_CAPTION;
+        bool coversMonitor = r.Contains(lay.Monitor) && (noCaption || !Native.IsZoomed(h));
         if (!coversMonitor)
         {
             // Normale Lage merken, damit wir später wissen, auf welche Hälfte das Vollbild gehört
@@ -87,6 +90,8 @@ internal sealed class ZoneManager : IDisposable
         if (_fullFix.TryGetValue(h, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 120) return true;
 
         bool left = _lastSide.TryGetValue(h, out var l) ? l : Cursor.Position.X < lay.SplitX;
+        if (!_halfFull.ContainsKey(h))
+            Log.Write($"Vollbild auf Hälfte: {Win.ExeName(h)} {Win.ClassName(h)} zoomed={Native.IsZoomed(h)} → {(left ? "links" : "rechts")}");
         var zone = left ? lay.LeftZone : lay.RightZone;
         _halfFull[h] = left;
         _fullFix[h] = DateTime.UtcNow;
