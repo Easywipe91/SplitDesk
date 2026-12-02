@@ -22,6 +22,12 @@ internal sealed class GameManager : IDisposable
     /// <summary>Exe des Spiels im Vordergrund, sonst null.</summary>
     public string? CurrentGameExe { get; private set; }
 
+    /// <summary>Zusätzlich "abdeckende" Fenster (z. B. Browser-Vollbild auf einer Hälfte).</summary>
+    public Func<IntPtr, bool>? CoverCheck { get; set; }
+
+    private IntPtr _coverHwnd;
+
+    /// <summary>Spiel oder Vollbild-Fenster im Vordergrund (true) bzw. nicht mehr (false), mit Fenster.</summary>
     public event Action<bool, IntPtr>? GameForegroundChanged;
     public event Action<IntPtr>? ForegroundChanged;
 
@@ -126,10 +132,12 @@ internal sealed class GameManager : IDisposable
         bool gameFg = IsGameWindow(fg);
         CurrentGameExe = gameFg ? Win.ExeName(fg) : null;
 
-        if (gameFg != _gameForeground)
+        bool cover = gameFg || (fg != IntPtr.Zero && (CoverCheck?.Invoke(fg) ?? false));
+        if (cover != _gameForeground || (cover && fg != _coverHwnd))
         {
-            _gameForeground = gameFg;
-            GameForegroundChanged?.Invoke(gameFg, fg);
+            _gameForeground = cover;
+            _coverHwnd = cover ? fg : IntPtr.Zero;
+            GameForegroundChanged?.Invoke(cover, fg);
         }
 
         if (gameFg && ClipEnabled && _cfg().ClipCursorInGames)

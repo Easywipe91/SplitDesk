@@ -11,6 +11,7 @@ internal sealed class SettingsForm : Form
     private readonly TrackBar _split = new();
     private readonly Label _splitValue = new();
     private readonly CheckBox _maximize = new();
+    private readonly CheckBox _halfFull = new();
     private readonly CheckBox _ownBar = new();
     private readonly Label _barSideLabel = new();
     private readonly ComboBox _barSide = new();
@@ -49,10 +50,10 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(480, 752);
+        ClientSize = new Size(480, 778);
 
         // ---- Aufteilung & Fenster ----
-        var g1 = Group("Aufteilung && Fenster", 10, 100);
+        var g1 = Group("Aufteilung && Fenster", 10, 126);
         Lbl(g1, "Linke Hälfte:", 12, 30);
         _split.Minimum = 30;
         _split.Maximum = 70;
@@ -66,9 +67,12 @@ internal sealed class SettingsForm : Form
         _maximize.Text = "Maximieren füllt nur die eigene Hälfte";
         _maximize.AutoSize = true;
         Place(g1, _maximize, 12, 66);
+        _halfFull.Text = "Vollbild (z. B. YouTube) nur auf der eigenen Hälfte";
+        _halfFull.AutoSize = true;
+        Place(g1, _halfFull, 12, 92);
 
         // ---- Taskleiste ----
-        var g2 = Group("Taskleiste", 118, 150);
+        var g2 = Group("Taskleiste", 144, 150);
         _ownBar.Text = "Eigene Taskleiste im Windows-11-Stil (Windows-Taskleiste ausblenden)";
         _ownBar.AutoSize = true;
         Place(g2, _ownBar, 12, 24);
@@ -104,7 +108,7 @@ internal sealed class SettingsForm : Form
         Place(g2, _blur, 30, 120);
 
         // ---- Spiele ----
-        var g3 = Group("Spiele", 276, 238);
+        var g3 = Group("Spiele", 302, 238);
         Lbl(g3, "Spiele laufen auf der:", 12, 28);
         _gameSide.DropDownStyle = ComboBoxStyle.DropDownList;
         _gameSide.Items.AddRange(new object[] { "linken Hälfte", "rechten Hälfte" });
@@ -131,7 +135,7 @@ internal sealed class SettingsForm : Form
         Place(g3, hint, 12, 204, 430, 30);
 
         // ---- Tastenkürzel ----
-        var g4 = Group("Tastenkürzel", 522, 168);
+        var g4 = Group("Tastenkürzel", 548, 168);
         var keys = new ListView
         {
             View = View.Details,
@@ -157,10 +161,10 @@ internal sealed class SettingsForm : Form
         // ---- Unten ----
         _autostart.Text = "Mit Windows starten (im Hintergrund)";
         _autostart.AutoSize = true;
-        Place(this, _autostart, 14, 700);
+        Place(this, _autostart, 14, 726);
         _status.AutoSize = true;
         _status.Text = "Läuft";
-        Place(this, _status, 14, 726);
+        Place(this, _status, 14, 752);
 
         ResumeLayout(false);
         PerformLayout();
@@ -206,6 +210,7 @@ internal sealed class SettingsForm : Form
             _cfg().SplitRatio = _split.Value / 100.0;
             Debounce();
         };
+        _halfFull.CheckedChanged += (_, _) => { if (!_loading) { _cfg().HalfFullscreen = _halfFull.Checked; Changed(); } };
         _maximize.CheckedChanged += (_, _) => { if (!_loading) { _cfg().InterceptMaximize = _maximize.Checked; Changed(); } };
         _ownBar.CheckedChanged += (_, _) =>
         {
@@ -312,6 +317,7 @@ internal sealed class SettingsForm : Form
             _split.Value = Math.Clamp((int)Math.Round(cfg.SplitRatio * 100), _split.Minimum, _split.Maximum);
             UpdateSplitLabel();
             _maximize.Checked = cfg.InterceptMaximize;
+            _halfFull.Checked = cfg.HalfFullscreen;
             _ownBar.Checked = cfg.HideWindowsTaskbar;
             _barSide.SelectedIndex = cfg.BarOnLeft && cfg.BarOnRight ? 0 : cfg.BarOnLeft ? 1 : 2;
             _barHeight.Value = Math.Clamp(cfg.TaskbarHeight, (int)_barHeight.Minimum, (int)_barHeight.Maximum);

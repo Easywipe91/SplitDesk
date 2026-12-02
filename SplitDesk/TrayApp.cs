@@ -38,10 +38,13 @@ internal sealed class TrayApp : ApplicationContext
         _zones = new ZoneManager(() => _layout, () => _cfg, _games);
 
         // Spiel im Vordergrund: nur die Leiste auf der Spielhälfte geht hinter das Spiel
-        _games.GameForegroundChanged += (isGame, h) =>
+        // Spiel/Vollbild im Vordergrund: nur die Leiste auf dessen Hälfte geht dahinter
+        _games.CoverCheck = h => _zones.IsHalfFullscreen(h);
+        _games.GameForegroundChanged += (cover, h) =>
         {
-            _bar.SetGameMode(isGame && _layout.GameZone.IntersectsWith(_layout.TaskbarLeft), h);
-            _bar2.SetGameMode(isGame && _layout.GameZone.IntersectsWith(_layout.TaskbarRight), h);
+            var wr = cover && h != IntPtr.Zero ? Win.Rect(h) : Rectangle.Empty;
+            _bar.SetGameMode(cover && wr.IntersectsWith(_layout.TaskbarLeft), h);
+            _bar2.SetGameMode(cover && wr.IntersectsWith(_layout.TaskbarRight), h);
         };
         _bar.HotkeyPressed += OnHotkey;
         foreach (var bar in Bars)

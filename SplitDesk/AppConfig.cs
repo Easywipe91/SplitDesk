@@ -41,6 +41,9 @@ internal sealed class AppConfig
     /// <summary>"Maximieren" füllt nur die eigene Hälfte.</summary>
     public bool InterceptMaximize { get; set; } = true;
 
+    /// <summary>Vollbild (z. B. YouTube, F11) nur auf der Hälfte, auf der das Fenster liegt.</summary>
+    public bool HalfFullscreen { get; set; } = true;
+
     /// <summary>Maus im Spiel auf die Spielhälfte begrenzen.</summary>
     public bool ClipCursorInGames { get; set; } = false;
 

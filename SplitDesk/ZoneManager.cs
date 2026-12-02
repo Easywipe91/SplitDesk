@@ -16,6 +16,9 @@ internal sealed class ZoneManager : IDisposable
     private readonly IntPtr _hook;
 
     private readonly HashSet<IntPtr> _zoomed = new();
+    private readonly Dictionary<IntPtr, bool> _lastSide = new();       // zuletzt links (true) / rechts
+    private readonly Dictionary<IntPtr, bool> _halfFull = new();       // Vollbild auf Hälfte gezwungen
+    private readonly Dictionary<IntPtr, DateTime> _fullFix = new();
     private readonly HashSet<IntPtr> _busy = new();
     private readonly Dictionary<IntPtr, Rectangle> _original = new(); // Fensterrechteck vor dem Andocken
     private readonly Dictionary<IntPtr, Rectangle> _zoneOf = new();   // angedockte Zone (sichtbarer Rahmen)
@@ -40,6 +43,8 @@ internal sealed class ZoneManager : IDisposable
             return;
         }
 
+        if (HandleFullscreen(h)) return;
+
         if (!Native.IsZoomed(h))
         {
             _zoomed.Remove(h);
@@ -51,6 +56,51 @@ internal sealed class ZoneManager : IDisposable
         if (!IsEligible(h)) return;
 
         _ = HandleNativeMaximize(h);
+    }
+
+    // ---------------- Vollbild (z. B. YouTube) nur auf der eigenen Hälfte ----------------
+
+    /// <summary>
+    /// Ein Fenster, das sich auf den ganzen Monitor legt (Vollbild-Video, F11 …), wird auf die Hälfte
+    /// verkleinert, auf der es vorher lag. Gibt true zurück, wenn das Fenster damit erledigt ist.
+    /// </summary>
+    private bool HandleFullscreen(IntPtr h)
+    {
+        var lay = _layout();
+        if (Native.GetAncestor(h, Native.GA_ROOT) != h || !Native.IsWindowVisible(h) || Native.IsIconic(h)) return false;
+        var r = Win.Rect(h);
+
+        bool coversMonitor = !Native.IsZoomed(h) && r.Contains(lay.Monitor);
+        if (!coversMonitor)
+        {
+            // Normale Lage merken, damit wir später wissen, auf welche Hälfte das Vollbild gehört
+            if (r.Width > 0 && r.Width < lay.Monitor.Width)
+                _lastSide[h] = Win.Center(r).X < lay.SplitX;
+            if (_halfFull.TryGetValue(h, out var side) && r != (side ? lay.LeftZone : lay.RightZone))
+                _halfFull.Remove(h); // Vollbild verlassen
+            return false;
+        }
+
+        if (!_cfg().HalfFullscreen) return false;
+        if (Win.IsOwnProcess(h) || Win.IsShellWindow(h) || (Win.ExStyle(h) & Native.WS_EX_TOOLWINDOW) != 0) return false;
+        if (_cfg().IsIgnored(Win.ExeName(h))) return false;
+        if (_fullFix.TryGetValue(h, out var t) && (DateTime.UtcNow - t).TotalMilliseconds < 120) return true;
+
+        bool left = _lastSide.TryGetValue(h, out var l) ? l : Cursor.Position.X < lay.SplitX;
+        var zone = left ? lay.LeftZone : lay.RightZone;
+        _halfFull[h] = left;
+        _fullFix[h] = DateTime.UtcNow;
+        Native.SetWindowPos(h, IntPtr.Zero, zone.X, zone.Y, zone.Width, zone.Height,
+            Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_ASYNCWINDOWPOS);
+        return true;
+    }
+
+    /// <summary>Fenster ist gerade "Vollbild auf einer Hälfte" (Leiste dort soll dahinter).</summary>
+    public bool IsHalfFullscreen(IntPtr h)
+    {
+        if (!_halfFull.TryGetValue(h, out var left)) return false;
+        var lay = _layout();
+        return Win.Rect(h) == (left ? lay.LeftZone : lay.RightZone);
     }
 
     private async Task HandleNativeMaximize(IntPtr h)
@@ -227,6 +277,9 @@ internal sealed class ZoneManager : IDisposable
             _original.Remove(h);
         }
         _zoomed.RemoveWhere(h => !Native.IsWindow(h));
+        foreach (var h in _lastSide.Keys.Where(k => !Native.IsWindow(k)).ToList()) _lastSide.Remove(h);
+        foreach (var h in _halfFull.Keys.Where(k => !Native.IsWindow(k)).ToList()) _halfFull.Remove(h);
+        foreach (var h in _fullFix.Keys.Where(k => !Native.IsWindow(k)).ToList()) _fullFix.Remove(h);
     }
 
     public void Dispose()
