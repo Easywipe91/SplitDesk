@@ -250,6 +250,25 @@ internal sealed class ZoneManager : IDisposable
     /// <summary>Gibt es ein passendes Fenster im Vordergrund? (Sonst bleibt Win+Pfeil bei Windows.)</summary>
     public bool CanHandleWinArrow() => _cfg().WinArrowKeys && ForegroundCandidate() != IntPtr.Zero;
 
+    /// <summary>Für das Log: warum das Vordergrundfenster (nicht) übernommen wird.</summary>
+    public string DescribeForeground()
+    {
+        var fg = Native.GetForegroundWindow();
+        var h = Native.GetAncestor(fg, Native.GA_ROOT);
+        if (h == IntPtr.Zero) return "kein Fenster im Vordergrund";
+        var reasons = new List<string>();
+        if (!_cfg().WinArrowKeys) reasons.Add("Win+Pfeile in den Einstellungen aus");
+        if (!Native.IsWindowVisible(h)) reasons.Add("unsichtbar");
+        if (Win.IsOwnProcess(h)) reasons.Add("SplitDesk selbst");
+        if (Win.IsShellWindow(h)) reasons.Add("Desktop/Taskleiste");
+        if ((Win.ExStyle(h) & Native.WS_EX_TOOLWINDOW) != 0) reasons.Add("Werkzeugfenster");
+        if ((Win.Style(h) & Native.WS_THICKFRAME) == 0) reasons.Add("nicht größenveränderbar");
+        if (Win.IsCloaked(h)) reasons.Add("verborgen (cloaked)");
+        if (_games.IsGameWindow(h)) reasons.Add("Spiel");
+        if (_cfg().IsIgnored(Win.ExeName(h))) reasons.Add("ignoriert");
+        return $"{Win.ExeName(h)} [{Win.ClassName(h)}] → " + (reasons.Count == 0 ? "geeignet" : string.Join(", ", reasons));
+    }
+
     /// <summary>
     /// Wie Windows mit zwei Monitoren – jede Hälfte ist ein "Monitor" mit zwei Spalten:
     /// Win+←/→: in die linke/rechte Spalte, weiter zur Nachbarhälfte bzw. zurück in die Ursprungsgröße ·
@@ -261,6 +280,7 @@ internal sealed class ZoneManager : IDisposable
         if (h == IntPtr.Zero) return;
         var lay = _layout();
         var slot = CurrentSlot(h);
+        Log.Write($"Win+{(shift ? "Shift+" : "")}{key}: {Win.ExeName(h)} Platz={(slot is { } sl ? $"{(sl.left ? "links" : "rechts")}/{sl.kind}" : "keiner")}");
         bool onLeft = slot?.left ?? Win.Center(Win.VisibleRect(h)).X < lay.SplitX;
 
         if (shift)

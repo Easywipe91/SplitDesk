@@ -59,7 +59,9 @@ internal sealed class KeyboardHook : IDisposable
                 // Win+Pfeil und Win+Shift+Pfeil – mit Strg/Alt bleibt es bei Windows
                 bool shift = Down(0x10);
                 bool other = Down(0x11) || Down(0x12);
-                if (arrow && win && !other && (k.flags & LLKHF_INJECTED) == 0 && WinArrow(key, shift))
+                // Auch eingespielte Tasten zulassen (Fernsteuerung, Makro-Tastaturen) – SplitDesk selbst
+                // spielt nie Pfeiltasten ein, eine Schleife ist also ausgeschlossen.
+                if (arrow && win && !other && WinArrow(key, shift))
                     return new IntPtr(1);
             }
         }

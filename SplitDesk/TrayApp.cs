@@ -102,7 +102,11 @@ internal sealed class TrayApp : ApplicationContext
         {
             WinArrow = (key, shift) =>
             {
-                if (!_zones.CanHandleWinArrow()) return false;
+                if (!_zones.CanHandleWinArrow())
+                {
+                    Log.Write("Win+Pfeil an Windows weitergegeben: " + _zones.DescribeForeground());
+                    return false;
+                }
                 _bar.BeginInvoke(new Action(() =>
                 {
                     // "Maskentaste", damit Windows beim Loslassen von Win nicht das Startmenü öffnet
