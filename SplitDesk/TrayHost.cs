@@ -89,11 +89,71 @@ internal sealed class TrayHost : IDisposable
     private IEnumerable<MsNotifyIcon> Visible =>
         _area?.TrayIcons.Where(i => !i.IsHidden) ?? Enumerable.Empty<MsNotifyIcon>();
 
-    /// <summary>Direkt in der Leiste (Netzwerk, Lautstärke … wie bei Windows).</summary>
-    public IReadOnlyList<MsNotifyIcon> Pinned => Visible.Where(i => i.IsPinned).ToList();
+    // ---------------- Welche Symbole Windows direkt in der Leiste zeigt ----------------
 
-    /// <summary>Hinter dem Pfeil.</summary>
-    public IReadOnlyList<MsNotifyIcon> Unpinned => Visible.Where(i => !i.IsPinned).ToList();
+    private List<string> _promoted = new();   // Exe-Namen (klein), in Windows-Reihenfolge
+    private DateTime _promotedLoaded = DateTime.MinValue;
+
+    /// <summary>
+    /// Windows 11 merkt sich unter HKCU\Control Panel\NotifyIconSettings, welche Tray-Symbole
+    /// in der Leiste angezeigt werden (IsPromoted) und in welcher Reihenfolge (UIOrderList).
+    /// </summary>
+    private List<string> Promoted()
+    {
+        if ((DateTime.UtcNow - _promotedLoaded).TotalSeconds < 10) return _promoted;
+        _promotedLoaded = DateTime.UtcNow;
+        var list = new List<string>();
+        try
+        {
+            using var root = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings");
+            if (root != null)
+            {
+                var ids = new List<string>();
+                if (root.GetValue("UIOrderList") is byte[] order)
+                    for (int i = 0; i + 8 <= order.Length; i += 8)
+                        ids.Add(BitConverter.ToUInt64(order, i).ToString());
+                foreach (var name in root.GetSubKeyNames())
+                    if (!ids.Contains(name)) ids.Add(name);
+
+                foreach (var id in ids)
+                {
+                    using var k = root.OpenSubKey(id);
+                    if (k?.GetValue("IsPromoted") is int promoted && promoted != 0
+                        && k.GetValue("ExecutablePath") is string exe && exe.Length > 0)
+                    {
+                        var file = System.IO.Path.GetFileName(exe).ToLowerInvariant();
+                        if (!list.Contains(file)) list.Add(file);
+                    }
+                }
+            }
+        }
+        catch { }
+        _promoted = list;
+        return list;
+    }
+
+    private int PromotedIndex(MsNotifyIcon icon)
+    {
+        if (string.IsNullOrEmpty(icon.Path)) return -1;
+        return Promoted().IndexOf(System.IO.Path.GetFileName(icon.Path).ToLowerInvariant());
+    }
+
+    /// <summary>
+    /// Direkt in der Leiste: die Symbole, die du in Windows angeheftet hast.
+    /// System-Symbole (Netzwerk, Lautstärke) zeichnet die Leiste selbst.
+    /// </summary>
+    public IReadOnlyList<MsNotifyIcon> Pinned => Visible
+        .Where(i => !i.IsPinned)
+        .Select(i => (icon: i, idx: PromotedIndex(i)))
+        .Where(t => t.idx >= 0)
+        .OrderBy(t => t.idx)
+        .Select(t => t.icon)
+        .ToList();
+
+    /// <summary>Hinter dem Pfeil: alle übrigen Programm-Symbole.</summary>
+    public IReadOnlyList<MsNotifyIcon> Unpinned => Visible
+        .Where(i => !i.IsPinned && PromotedIndex(i) < 0)
+        .ToList();
 
     public Bitmap? Image(MsNotifyIcon icon)
     {

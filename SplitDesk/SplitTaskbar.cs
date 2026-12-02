@@ -61,6 +61,16 @@ internal sealed class SplitTaskbar : Form
     private string _clockText = "";
     private Font _clockFont = new("Segoe UI", 12f, GraphicsUnit.Pixel);
     private Font _glyphFont = new("Segoe MDL2 Assets", 16f, GraphicsUnit.Pixel);
+    // Blinken (Programm will Aufmerksamkeit), Drag & Drop, Tooltip
+    private readonly HashSet<IntPtr> _flashing = new();
+    private uint _shellHookMsg;
+    private bool _refreshQueued;
+    private Group? _dragGroup;
+    private Point _dragStart;
+    private bool _dragging;
+    private int _groupsX0, _stride;
+    private readonly ToolTip _tip = new() { InitialDelay = 500, ShowAlways = true };
+    private string? _tipText;
     private Group? _hoverCandidate;
     private DateTime _hoverSince;
     private DateTime? _leaveSince;
@@ -71,6 +81,7 @@ internal sealed class SplitTaskbar : Form
     public event Action? TrayToggleRequested;
     public event Action? ExplorerRestarted;
     public event Action<IntPtr, bool>? DockRequested;
+    /// <summary>Pins oder Reihenfolge geändert (speichern + andere Leiste aktualisieren).</summary>
     public event Action? PinsChanged;
     public event Action? SettingsRequested;
     public event Action? UseWindowsTaskbarRequested;
@@ -113,9 +124,16 @@ internal sealed class SplitTaskbar : Form
 
     protected override bool ShowWithoutActivation => true;
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool RegisterShellHookWindow(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DeregisterShellHookWindow(IntPtr hwnd);
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        _shellHookMsg = Native.RegisterWindowMessage("SHELLHOOK");
+        RegisterShellHookWindow(Handle);
         ApplyStyle();
     }
 
@@ -154,6 +172,18 @@ internal sealed class SplitTaskbar : Form
         Invalidate();
     }
 
+    public void ReloadPinsNow()
+    {
+        ReloadPins();
+        RefreshWindows();
+    }
+
+    /// <summary>Win+1 … Win+9: App an Position n wie ein Klick.</summary>
+    public void ActivateIndex(int n)
+    {
+        if (n >= 0 && n < _groups.Count) ClickGroup(_groups[n]);
+    }
+
     public void HidePopups()
     {
         _thumbs.HideNow();
@@ -166,6 +196,7 @@ internal sealed class SplitTaskbar : Form
         if (h == IntPtr.Zero || Win.IsOwnProcess(h)) return;
         h = Native.GetAncestor(h, Native.GA_ROOT);
         _lastForeground = h;
+        _flashing.Remove(h);
         _recent.Remove(h);
         _recent.Insert(0, h);
         if (_recent.Count > 40) _recent.RemoveAt(_recent.Count - 1);
@@ -223,6 +254,7 @@ internal sealed class SplitTaskbar : Form
 
     public void RefreshWindows()
     {
+        if (_dragging) return;
         try { RefreshWindowsCore(); }
         catch (Exception ex) { Log.Write("RefreshWindows: " + ex); }
     }
@@ -278,6 +310,19 @@ internal sealed class SplitTaskbar : Form
             result.Add(g);
         }
 
+        // Eigene Reihenfolge (Drag & Drop); Neues kommt hinten dran
+        var order = _cfg().TaskbarOrder;
+        if (order.Count > 0)
+        {
+            var idx = new Dictionary<string, int>();
+            for (int i = 0; i < order.Count; i++) idx.TryAdd(order[i], i);
+            result = result.Select((g, i) => (g, i))
+                .OrderBy(t => idx.TryGetValue(t.g.Key, out var o) ? o : int.MaxValue)
+                .ThenBy(t => t.i)
+                .Select(t => t.g)
+                .ToList();
+        }
+
         foreach (var g in result)
         {
             var now = running.TryGetValue(g.Key, out var l) ? l : new List<IntPtr>();
@@ -303,6 +348,7 @@ internal sealed class SplitTaskbar : Form
         _groups = result;
 
         foreach (var h in _winInfo.Keys.Where(k => !Native.IsWindow(k)).ToList()) _winInfo.Remove(h);
+        _flashing.RemoveWhere(h => !Native.IsWindow(h));
         _recent.RemoveAll(h => !Native.IsWindow(h));
 
         if ((DateTime.UtcNow - _netChecked).TotalSeconds > 5)
@@ -378,11 +424,12 @@ internal sealed class SplitTaskbar : Form
     {
         int w = ClientSize.Width, h = ClientSize.Height;
         if (w <= 0 || h <= 0) return;
-        int bw = R(44), bh = R(40), top = (h - bh) / 2;
+        // Maße wie Windows 11 bei 100 %: Knöpfe 40×40, Abstand 44 px
+        int bw = R(40), bh = R(40), top = (h - bh) / 2;
 
         int x = w;
-        _desktop = new Rectangle(x - R(10), 0, R(10), h);
-        x = _desktop.Left - R(4);
+        _desktop = new Rectangle(x - R(12), 0, R(12), h);
+        x = _desktop.Left - R(2);
 
         var parts = (_clockText.Length > 0 ? _clockText : DateTime.Now.ToString("t") + "|" + DateTime.Now.ToString("d")).Split('|');
         int textW;
@@ -390,45 +437,41 @@ internal sealed class SplitTaskbar : Form
         {
             textW = (int)Math.Ceiling(parts.Max(p => g.MeasureString(p, _clockFont).Width));
         }
-        int cw = textW + R(18);
+        int cw = textW + R(16);
         _clock = new Rectangle(x - cw, top, cw, bh);
-        x = _clock.Left - R(2);
+        x = _clock.Left - R(4);
+
+        // Netzwerk + Lautstärke als gemeinsame Fläche (wie Windows 11)
+        _system = new Rectangle(x - R(64), top, R(64), bh);
+        x = _system.Left - R(2);
 
         _inlineTray.Clear();
         var pinned = _tray.Running ? _tray.Pinned : Array.Empty<MsNotifyIcon>();
-        if (pinned.Count == 0)
+        for (int i = pinned.Count - 1; i >= 0; i--)
         {
-            _system = new Rectangle(x - R(64), top, R(64), bh);
-            x = _system.Left - R(2);
-        }
-        else
-        {
-            _system = Rectangle.Empty;
-            for (int i = pinned.Count - 1; i >= 0; i--)
-            {
-                var r = new Rectangle(x - R(30), top, R(30), bh);
-                _inlineTray.Insert(0, (pinned[i], r));
-                x = r.Left;
-            }
-            x -= R(2);
+            var r = new Rectangle(x - R(30), top, R(30), bh);
+            _inlineTray.Insert(0, (pinned[i], r));
+            x = r.Left;
         }
 
         _chevron = new Rectangle(x - R(28), top, R(28), bh);
         int rightLimit = _chevron.Left - R(12);
 
         int n = 1 + _groups.Count;
-        int stride = R(46);
+        int stride = R(44);
         int total = stride * (n - 1) + bw;
         int avail = rightLimit - R(8);
         if (total > avail && n > 1)
         {
-            stride = Math.Max(R(30), (avail - bw) / (n - 1));
+            stride = Math.Max(R(28), (avail - bw) / (n - 1));
             total = stride * (n - 1) + bw;
         }
-        int x0 = _centered ? (w - total) / 2 : R(8);
+        int x0 = _centered ? (w - total) / 2 : R(12);
         x0 = Math.Max(R(4), Math.Min(x0, rightLimit - total));
 
         _start = new Rectangle(x0, top, bw, bh);
+        _groupsX0 = x0 + stride;
+        _stride = stride;
         for (int i = 0; i < _groups.Count; i++)
             _groups[i].Bounds = new Rectangle(x0 + (i + 1) * stride, top, Math.Min(bw, stride - R(2)), bh);
     }
@@ -485,6 +528,8 @@ internal sealed class SplitTaskbar : Form
         {
             var hit = new Hit(Part.Group, grp);
             bool active = IsActive(grp);
+            bool flash = !active && grp.Windows.Any(_flashing.Contains);
+            if (flash) Fx.FillRound(g, Color.FromArgb(95, 255, 140, 40), grp.Bounds, R(4));
             DrawButton(g, grp.Bounds, hit, active);
             int sz = _pressed == hit && _hover == hit ? R(20) : R(24);
             var ir = new Rectangle(grp.Bounds.X + (grp.Bounds.Width - sz) / 2,
@@ -494,8 +539,8 @@ internal sealed class SplitTaskbar : Form
 
             if (grp.Windows.Count > 0)
             {
-                int iw = active ? R(16) : R(6), ih = Math.Max(2, R(3));
-                var col = active ? _accent : Color.FromArgb(157, 157, 160);
+                int iw = active || flash ? R(16) : R(6), ih = Math.Max(2, R(3));
+                var col = flash ? Color.FromArgb(255, 160, 60) : active ? _accent : Color.FromArgb(157, 157, 160);
                 Fx.FillRound(g, col, new RectangleF(grp.Bounds.X + (grp.Bounds.Width - iw) / 2f,
                     grp.Bounds.Bottom - ih - R(1), iw, ih), ih / 2f);
             }
@@ -516,12 +561,13 @@ internal sealed class SplitTaskbar : Form
             if (img != null) g.DrawImage(img, new Rectangle(r.X + (r.Width - sz) / 2, r.Y + (r.Height - sz) / 2, sz, sz));
         }
 
-        // Netzwerk + Lautstärke (falls keine System-Symbole aus dem Tray kommen)
+        // Netzwerk + Lautstärke
         if (!_system.IsEmpty)
         {
             DrawButton(g, _system, new Hit(Part.System), false);
-            var left = new Rectangle(_system.X, _system.Y, _system.Width / 2, _system.Height);
-            var right = new Rectangle(_system.X + _system.Width / 2, _system.Y, _system.Width / 2, _system.Height);
+            int c = _system.X + _system.Width / 2, half = R(13);
+            var left = new Rectangle(c - half - R(12), _system.Y, R(24), _system.Height);
+            var right = new Rectangle(c + half - R(12), _system.Y, R(24), _system.Height);
             g.DrawString(_wifi ? "" : "", _glyphFont, white, left, Fx.Center);
             g.DrawString("", _glyphFont, white, right, Fx.Center);
         }
@@ -531,11 +577,12 @@ internal sealed class SplitTaskbar : Form
         var parts = _clockText.Split('|');
         if (parts.Length == 2)
         {
-            int lh = R(16);
-            var r1 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2 - lh, _clock.Width, lh);
-            var r2 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2, _clock.Width, lh);
-            g.DrawString(parts[0], _clockFont, white, r1, Fx.Center);
-            g.DrawString(parts[1], _clockFont, white, r2, Fx.Center);
+            // rechtsbündig wie bei Windows 11
+            int lh = R(16), pad = R(8);
+            var r1 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2 - lh, _clock.Width - pad, lh);
+            var r2 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2, _clock.Width - pad, lh);
+            g.DrawString(parts[0], _clockFont, white, r1, RightAligned);
+            g.DrawString(parts[1], _clockFont, white, r2, RightAligned);
         }
 
         // Desktop anzeigen
@@ -545,6 +592,13 @@ internal sealed class SplitTaskbar : Form
         using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255), Math.Max(1, R(1))))
             g.DrawLine(pen, _desktop.Left, _desktop.Top + R(14), _desktop.Left, _desktop.Bottom - R(14));
     }
+
+    private static readonly StringFormat RightAligned = new()
+    {
+        Alignment = StringAlignment.Far,
+        LineAlignment = StringAlignment.Center,
+        FormatFlags = StringFormatFlags.NoWrap,
+    };
 
     /// <summary>Eigenes Startsymbol: zwei Hälften (links Akzentfarbe).</summary>
     private void DrawStartIcon(Graphics g, Rectangle r, bool pressed)
@@ -582,12 +636,37 @@ internal sealed class SplitTaskbar : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+
+        if (_dragGroup != null && e.Button == MouseButtons.Left)
+        {
+            if (!_dragging && Math.Abs(e.X - _dragStart.X) > R(6))
+            {
+                _dragging = true;
+                _thumbs.HideNow();
+                _tip.SetToolTip(this, null);
+            }
+            if (_dragging)
+            {
+                int target = Math.Clamp((int)Math.Round((e.X - _groupsX0 - R(20)) / (double)Math.Max(1, _stride)), 0, _groups.Count - 1);
+                int cur = _groups.IndexOf(_dragGroup);
+                if (cur >= 0 && target != cur)
+                {
+                    _groups.RemoveAt(cur);
+                    _groups.Insert(target, _dragGroup);
+                    Relayout();
+                }
+                Invalidate();
+                return;
+            }
+        }
+
         var hit = HitTest(e.Location);
         if (hit != _hover)
         {
             if (_hover.Tray != null) _tray.MouseLeave(_hover.Tray);
             if (hit.Tray != null) _tray.MouseEnter(hit.Tray, TrayRect(hit.Tray));
             _hover = hit;
+            UpdateTooltip(hit);
             Invalidate();
         }
         else if (hit.Tray != null)
@@ -611,6 +690,14 @@ internal sealed class SplitTaskbar : Form
         var hit = HitTest(e.Location);
         _pressed = hit;
         _thumbs.HideNow();
+        _tip.SetToolTip(this, null);
+        _tipText = null;
+        if (e.Button == MouseButtons.Left && hit.Group != null)
+        {
+            _dragGroup = hit.Group;
+            _dragStart = e.Location;
+            _dragging = false;
+        }
         if (hit.Tray != null) _tray.MouseDown(hit.Tray, e.Button, TrayRect(hit.Tray));
         Invalidate();
     }
@@ -618,6 +705,18 @@ internal sealed class SplitTaskbar : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (_dragging)
+        {
+            // neue Reihenfolge merken (gilt für beide Leisten)
+            _cfg().TaskbarOrder = _groups.Select(g => g.Key).ToList();
+            _dragging = false;
+            _dragGroup = null;
+            _pressed = default;
+            PinsChanged?.Invoke();
+            Invalidate();
+            return;
+        }
+        _dragGroup = null;
         var hit = HitTest(e.Location);
         if (hit.Tray != null) _tray.MouseUp(hit.Tray, e.Button, TrayRect(hit.Tray));
         else if (hit == _pressed && e.Button == MouseButtons.Right
@@ -626,6 +725,23 @@ internal sealed class SplitTaskbar : Form
         else if (hit == _pressed && hit.Part != Part.None) OnClick(hit, e.Button);
         _pressed = default;
         Invalidate();
+    }
+
+    /// <summary>Kurzer Name beim Drüberfahren (nur wenn keine Vorschaubilder kommen).</summary>
+    private void UpdateTooltip(Hit hit)
+    {
+        string? text = hit.Part switch
+        {
+            Part.Start => "Start",
+            Part.Group when hit.Group is { Windows.Count: 0 } g => g.Name,
+            Part.Tray => hit.Tray?.Title,
+            Part.Clock => DateTime.Now.ToString("D"),
+            Part.Desktop => "Desktop anzeigen",
+            _ => null,
+        };
+        if (text == _tipText) return;
+        _tipText = text;
+        _tip.SetToolTip(this, string.IsNullOrWhiteSpace(text) ? null : text);
     }
 
     private void OnClick(Hit hit, MouseButtons button)
@@ -965,7 +1081,41 @@ internal sealed class SplitTaskbar : Form
         }
         if (_taskbarCreatedMsg != 0 && m.Msg == (int)_taskbarCreatedMsg)
             ExplorerRestarted?.Invoke();
+        if (_shellHookMsg != 0 && m.Msg == (int)_shellHookMsg)
+            OnShellHook(m.WParam.ToInt64(), m.LParam);
         base.WndProc(ref m);
+    }
+
+    private void OnShellHook(long code, IntPtr hwnd)
+    {
+        const long HSHELL_WINDOWCREATED = 1, HSHELL_WINDOWDESTROYED = 2, HSHELL_WINDOWACTIVATED = 4,
+            HSHELL_REDRAW = 6, HSHELL_RUDEAPPACTIVATED = 0x8004, HSHELL_FLASH = 0x8006;
+        switch (code)
+        {
+            case HSHELL_FLASH:
+                if (hwnd != _lastForeground) _flashing.Add(hwnd);
+                Invalidate();
+                break;
+            case HSHELL_WINDOWACTIVATED:
+            case HSHELL_RUDEAPPACTIVATED:
+                _flashing.Remove(hwnd);
+                Invalidate();
+                break;
+            case HSHELL_WINDOWCREATED:
+            case HSHELL_WINDOWDESTROYED:
+            case HSHELL_REDRAW:
+                // sofort aktualisieren statt auf den Timer zu warten (gebündelt)
+                if (!_refreshQueued && IsHandleCreated && Visible)
+                {
+                    _refreshQueued = true;
+                    BeginInvoke(new Action(() =>
+                    {
+                        _refreshQueued = false;
+                        RefreshWindows();
+                    }));
+                }
+                break;
+        }
     }
 
     protected override void OnResize(EventArgs e)
@@ -977,6 +1127,7 @@ internal sealed class SplitTaskbar : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (!AllowClose && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; // kein Alt+F4
+        else if (IsHandleCreated) DeregisterShellHookWindow(Handle);
         base.OnFormClosing(e);
     }
 }

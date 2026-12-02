@@ -76,8 +76,8 @@ internal sealed class SettingsForm : Form
         _barSideLabel.AutoSize = true;
         Place(g2, _barSideLabel, 30, 57);
         _barSide.DropDownStyle = ComboBoxStyle.DropDownList;
-        _barSide.Items.AddRange(new object[] { "Links", "Rechts" });
-        Place(g2, _barSide, 80, 53, 110);
+        _barSide.Items.AddRange(new object[] { "Beide Hälften", "Links", "Rechts" });
+        Place(g2, _barSide, 80, 53, 125);
         _barHeightLabel.Text = "Höhe:";
         _barHeightLabel.AutoSize = true;
         Place(g2, _barHeightLabel, 220, 57);
@@ -214,7 +214,7 @@ internal sealed class SettingsForm : Form
         };
         _barSide.SelectedIndexChanged += (_, _) =>
         {
-            if (!_loading) { _cfg().TaskbarSide = _barSide.SelectedIndex == 1 ? "Right" : "Left"; Changed(); }
+            if (!_loading) { _cfg().TaskbarSide = _barSide.SelectedIndex switch { 1 => "Left", 2 => "Right", _ => "Both" }; Changed(); }
         };
         _barHeight.ValueChanged += (_, _) =>
         {
@@ -313,7 +313,7 @@ internal sealed class SettingsForm : Form
             UpdateSplitLabel();
             _maximize.Checked = cfg.InterceptMaximize;
             _ownBar.Checked = cfg.HideWindowsTaskbar;
-            _barSide.SelectedIndex = cfg.TaskbarOnLeft ? 0 : 1;
+            _barSide.SelectedIndex = cfg.BarOnLeft && cfg.BarOnRight ? 0 : cfg.BarOnLeft ? 1 : 2;
             _barHeight.Value = Math.Clamp(cfg.TaskbarHeight, (int)_barHeight.Minimum, (int)_barHeight.Maximum);
             _transp.Value = Math.Clamp(cfg.TaskbarTransparency, 0, 100);
             _transpValue.Text = $"{_transp.Value} %";

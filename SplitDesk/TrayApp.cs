@@ -10,7 +10,9 @@ internal sealed class TrayApp : ApplicationContext
 
     private AppConfig _cfg;
     private Layout _layout;
-    private readonly SplitTaskbar _bar;
+    private readonly SplitTaskbar _bar;   // linke Leiste (trägt auch die Hotkeys)
+    private readonly SplitTaskbar _bar2;  // rechte Leiste
+    private SplitTaskbar[] Bars => new[] { _bar, _bar2 };
     private readonly TaskbarHider _hider = new();
     private readonly TrayHost _trayHost = new();
     private readonly GameManager _games;
@@ -27,27 +29,42 @@ internal sealed class TrayApp : ApplicationContext
         _cfg = AppConfig.Load();
 
         _bar = new SplitTaskbar(() => _cfg, _trayHost);
+        _bar2 = new SplitTaskbar(() => _cfg, _trayHost);
         _ = _bar.Handle; // Fenster erzeugen (für DPI und Hotkeys)
+        _ = _bar2.Handle;
         _layout = ComputeLayout();
 
         _games = new GameManager(() => _layout, () => _cfg);
         _zones = new ZoneManager(() => _layout, () => _cfg, _games);
 
-        _games.GameForegroundChanged += (isGame, h) => _bar.SetGameMode(isGame, h);
-        _games.ForegroundChanged += h => _bar.SetLastForeground(h);
-        _bar.HotkeyPressed += OnHotkey;
-        _bar.TrayToggleRequested += () => _hider.SetTemporarilyShown(!_hider.TemporarilyShown);
-        _bar.ExplorerRestarted += () => { if (_cfg.HideWindowsTaskbar) _hider.Activate(_layout.Monitor); };
-        _bar.DockRequested += (h, left) => _zones.DockWindow(h, left);
-        _bar.PinsChanged += () => _cfg.Save();
-        _bar.SettingsRequested += ShowSettings;
-        _bar.UseWindowsTaskbarRequested += () =>
+        // Spiel im Vordergrund: nur die Leiste auf der Spielhälfte geht hinter das Spiel
+        _games.GameForegroundChanged += (isGame, h) =>
         {
-            _cfg.HideWindowsTaskbar = false;
-            _cfg.Save();
-            ApplyNewLayout();
-            _settings?.LoadFromConfig();
+            _bar.SetGameMode(isGame && _layout.GameZone.IntersectsWith(_layout.TaskbarLeft), h);
+            _bar2.SetGameMode(isGame && _layout.GameZone.IntersectsWith(_layout.TaskbarRight), h);
         };
+        _bar.HotkeyPressed += OnHotkey;
+        foreach (var bar in Bars)
+        {
+            var self = bar;
+            _games.ForegroundChanged += h => self.SetLastForeground(h);
+            bar.TrayToggleRequested += () => _hider.SetTemporarilyShown(!_hider.TemporarilyShown);
+            bar.ExplorerRestarted += () => { if (_cfg.HideWindowsTaskbar) _hider.Activate(_layout.Monitor); };
+            bar.DockRequested += (h, left) => _zones.DockWindow(h, left);
+            bar.PinsChanged += () =>
+            {
+                _cfg.Save();
+                foreach (var other in Bars) if (other != self) other.ReloadPinsNow();
+            };
+            bar.SettingsRequested += ShowSettings;
+            bar.UseWindowsTaskbarRequested += () =>
+            {
+                _cfg.HideWindowsTaskbar = false;
+                _cfg.Save();
+                ApplyNewLayout();
+                _settings?.LoadFromConfig();
+            };
+        }
 
         ApplyTaskbarMode();
 
@@ -154,10 +171,11 @@ internal sealed class TrayApp : ApplicationContext
         {
             _hider.Enforce();
             _games.Tick();
-            if (_bar.Visible)
+            foreach (var bar in Bars)
             {
-                _bar.RefreshWindows();
-                _bar.UpdateClock();
+                if (!bar.Visible) continue;
+                bar.RefreshWindows();
+                bar.UpdateClock();
             }
             _zones.Prune();
             Win.PruneCache();
@@ -182,19 +200,37 @@ internal sealed class TrayApp : ApplicationContext
         if (_cfg.HideWindowsTaskbar)
         {
             _hider.Activate(_layout.Monitor);
-            _bar.ApplyStyle();
-            _bar.ApplyBounds(_layout.Taskbar);
-            _bar.Show();
+            foreach (var (bar, rect) in new[] { (_bar, _layout.TaskbarLeft), (_bar2, _layout.TaskbarRight) })
+            {
+                if (rect.IsEmpty)
+                {
+                    bar.HidePopups();
+                    bar.Hide();
+                    continue;
+                }
+                bar.ApplyStyle();
+                bar.ApplyBounds(rect);
+                bar.Show();
+            }
             _trayHost.Start();   // Tray-Symbole in die eigene Leiste holen
-            _bar.RefreshWindows();
-            _bar.UpdateClock();
+            SetWinNumberKeys(true);
+            foreach (var bar in Bars)
+            {
+                if (!bar.Visible) continue;
+                bar.RefreshWindows();
+                bar.UpdateClock();
+            }
         }
         else
         {
             _trayHost.Stop();    // Tray-Symbole gehen zurück an Windows
-            _bar.HidePopups();
+            SetWinNumberKeys(false);
+            foreach (var bar in Bars)
+            {
+                bar.HidePopups();
+                bar.Hide(); // Fenster bleibt für Hotkeys erhalten
+            }
             _hider.Restore();
-            _bar.Hide(); // Fenster bleibt für Hotkeys erhalten
         }
     }
 
@@ -232,8 +268,36 @@ internal sealed class TrayApp : ApplicationContext
             Balloon("Hotkeys belegt", "Konnte nicht registrieren: " + string.Join(", ", failed));
     }
 
+    private readonly HashSet<int> _winNumberKeys = new();
+
+    /// <summary>Win+1 … Win+9 nur übernehmen, solange die eigene Leiste aktiv ist.</summary>
+    private void SetWinNumberKeys(bool on)
+    {
+        for (int n = 1; n <= 9; n++)
+        {
+            int id = 100 + n;
+            if (on && !_winNumberKeys.Contains(id))
+            {
+                if (Native.RegisterHotKey(_bar.Handle, id, 0x8 /* MOD_WIN */ | Native.MOD_NOREPEAT, (uint)('0' + n)))
+                    _winNumberKeys.Add(id);
+            }
+            else if (!on && _winNumberKeys.Remove(id))
+            {
+                Native.UnregisterHotKey(_bar.Handle, id);
+            }
+        }
+    }
+
     private void OnHotkey(int id)
     {
+        if (id is > 100 and <= 109)
+        {
+            if (!_cfg.HideWindowsTaskbar) return;
+            var bar = Bars.FirstOrDefault(b => b.Visible && b.Bounds.Contains(Cursor.Position.X, b.Bounds.Y))
+                      ?? Bars.FirstOrDefault(b => b.Visible);
+            bar?.ActivateIndex(id - 101);
+            return;
+        }
         switch ((Hk)id)
         {
             case Hk.DockLeft: _zones.DockForeground(true); break;
@@ -316,6 +380,7 @@ internal sealed class TrayApp : ApplicationContext
         try
         {
             foreach (var id in _registeredHotkeys) Native.UnregisterHotKey(_bar.Handle, id);
+            SetWinNumberKeys(false);
         }
         catch { }
         try { if (_tray != null) _tray.Visible = false; } catch { }
@@ -331,8 +396,11 @@ internal sealed class TrayApp : ApplicationContext
             _settings.AllowClose = true;
             _settings.Close();
         }
-        _bar.AllowClose = true;
-        _bar.Close();
+        foreach (var bar in Bars)
+        {
+            bar.AllowClose = true;
+            bar.Close();
+        }
         _tray.Dispose();
         base.ExitThreadCore();
     }

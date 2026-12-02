@@ -9,7 +9,10 @@ internal sealed class Layout
     public Rectangle RightZone { get; private init; }
     public Rectangle LeftWork { get; private init; }
     public Rectangle RightWork { get; private init; }
-    public Rectangle Taskbar { get; private init; }
+    /// <summary>Eigene Taskleiste links (leer, wenn keine).</summary>
+    public Rectangle TaskbarLeft { get; private init; }
+    /// <summary>Eigene Taskleiste rechts (leer, wenn keine).</summary>
+    public Rectangle TaskbarRight { get; private init; }
     public Rectangle GameZone { get; private init; }
 
     public static Layout Compute(AppConfig cfg, int taskbarHeightPx)
@@ -18,6 +21,7 @@ internal sealed class Layout
         int split = mon.Left + (int)Math.Round(mon.Width * Math.Clamp(cfg.SplitRatio, 0.1, 0.9));
         var left = Rectangle.FromLTRB(mon.Left, mon.Top, split, mon.Bottom);
         var right = Rectangle.FromLTRB(split, mon.Top, mon.Right, mon.Bottom);
+        var game = cfg.GamesOnLeft ? left : right;
 
         if (!cfg.HideWindowsTaskbar)
         {
@@ -31,13 +35,11 @@ internal sealed class Layout
                 RightZone = right,
                 LeftWork = Rectangle.Intersect(left, work),
                 RightWork = Rectangle.Intersect(right, work),
-                Taskbar = Rectangle.Empty,
-                GameZone = cfg.GamesOnLeft ? left : right,
+                GameZone = game,
             };
         }
 
-        var tbZone = cfg.TaskbarOnLeft ? left : right;
-        var taskbar = Rectangle.FromLTRB(tbZone.Left, tbZone.Bottom - taskbarHeightPx, tbZone.Right, tbZone.Bottom);
+        Rectangle Bar(Rectangle z) => Rectangle.FromLTRB(z.Left, z.Bottom - taskbarHeightPx, z.Right, z.Bottom);
         Rectangle Shrink(Rectangle z) => Rectangle.FromLTRB(z.Left, z.Top, z.Right, z.Bottom - taskbarHeightPx);
 
         return new Layout
@@ -46,10 +48,11 @@ internal sealed class Layout
             SplitX = split,
             LeftZone = left,
             RightZone = right,
-            LeftWork = cfg.TaskbarOnLeft ? Shrink(left) : left,
-            RightWork = cfg.TaskbarOnLeft ? right : Shrink(right),
-            Taskbar = taskbar,
-            GameZone = cfg.GamesOnLeft ? left : right,
+            LeftWork = cfg.BarOnLeft ? Shrink(left) : left,
+            RightWork = cfg.BarOnRight ? Shrink(right) : right,
+            TaskbarLeft = cfg.BarOnLeft ? Bar(left) : Rectangle.Empty,
+            TaskbarRight = cfg.BarOnRight ? Bar(right) : Rectangle.Empty,
+            GameZone = game,
         };
     }
 

@@ -11,8 +11,11 @@ internal sealed class AppConfig
     /// <summary>Anteil der linken Hälfte an der Gesamtbreite (0.5 = genau mittig).</summary>
     public double SplitRatio { get; set; } = 0.5;
 
-    /// <summary>"Left" oder "Right": auf welcher Hälfte die Taskleiste sitzt.</summary>
-    public string TaskbarSide { get; set; } = "Left";
+    /// <summary>"Both", "Left" oder "Right": auf welchen Hälften die eigene Taskleiste sitzt.</summary>
+    public string TaskbarSide { get; set; } = "Both";
+
+    /// <summary>Eigene Reihenfolge der Taskleisten-Symbole (per Drag & Drop), Gruppenschlüssel.</summary>
+    public List<string> TaskbarOrder { get; set; } = new();
 
     /// <summary>"Left" oder "Right": auf welcher Hälfte Spiele laufen.</summary>
     public string GameSide { get; set; } = "Left";
@@ -60,7 +63,8 @@ internal sealed class AppConfig
         AllowTrailingCommas = true,
     };
 
-    public bool TaskbarOnLeft => !TaskbarSide.Equals("Right", StringComparison.OrdinalIgnoreCase);
+    public bool BarOnLeft => !TaskbarSide.Equals("Right", StringComparison.OrdinalIgnoreCase);
+    public bool BarOnRight => !TaskbarSide.Equals("Left", StringComparison.OrdinalIgnoreCase);
     public bool GamesOnLeft => !GameSide.Equals("Right", StringComparison.OrdinalIgnoreCase);
 
     public static string Normalize(string exe)
@@ -84,12 +88,20 @@ internal sealed class AppConfig
                 var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), JsonOpts);
                 if (cfg != null)
                 {
+                    if (cfg.ConfigVersion is >= 2 and < 3)
+                    {
+                        // v0.5: Taskleiste standardmäßig auf beiden Hälften
+                        cfg.TaskbarSide = "Both";
+                        cfg.ConfigVersion = 3;
+                        cfg.Save();
+                    }
                     if (cfg.ConfigVersion < 2)
                     {
                         // v0.2: Original-Taskleiste und freie Maus als Standard
                         cfg.HideWindowsTaskbar = false;
                         cfg.ClipCursorInGames = false;
-                        cfg.ConfigVersion = 2;
+                        cfg.TaskbarSide = "Both";
+                        cfg.ConfigVersion = 3;
                         cfg.Save();
                     }
                     return cfg;
@@ -102,7 +114,7 @@ internal sealed class AppConfig
             try { File.Copy(FilePath, FilePath + ".kaputt", true); } catch { }
         }
 
-        var fresh = new AppConfig { ConfigVersion = 2 };
+        var fresh = new AppConfig { ConfigVersion = 3 };
         fresh.Save();
         return fresh;
     }
