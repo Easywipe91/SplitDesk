@@ -428,7 +428,7 @@ internal sealed class ZoneManager : IDisposable
         var target = _dragTarget;
         StopDrag();
         Log.Write($"Ziehen beendet: {Win.ExeName(h)} → " +
-                  (target is { } tz ? (_layout().SlotOf(tz) is { } sl ? $"{(sl.left ? "links" : "rechts")}/{sl.kind}" : tz.ToString()) : "kein Ziel"));
+                  (target is { } tz ? (_layout().SlotOf(tz) is { } sl ? $"{(sl.leftHalf ? "links" : "rechts")}/{sl.kind}" : tz.ToString()) : "kein Ziel"));
         if (target is { } zone)
         {
             _dropTarget[h] = (zone, DateTime.UtcNow);
