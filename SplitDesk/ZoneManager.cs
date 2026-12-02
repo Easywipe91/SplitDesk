@@ -114,6 +114,7 @@ internal sealed class ZoneManager : IDisposable
 
         if (!_cfg().HalfFullscreen) return false;
         if (Win.IsOwnProcess(h) || Win.IsShellWindow(h) || (Win.ExStyle(h) & Native.WS_EX_TOOLWINDOW) != 0) return false;
+        if (IsOverlay(h)) return false;
         if (_cfg().IsIgnored(Win.ExeName(h))) return false;
         if (_halfFull.ContainsKey(h) && _fullFix.ContainsKey(h)) return true; // Nachkorrektur läuft schon
 
@@ -164,6 +165,26 @@ internal sealed class ZoneManager : IDisposable
         {
             _fullFix.Remove(h);
         }
+    }
+
+    private static readonly HashSet<string> OverlayExes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer.exe", "gamebar.exe", "gamebarftserver.exe", "searchhost.exe", "startmenuexperiencehost.exe",
+        "shellexperiencehost.exe", "textinputhost.exe", "lockapp.exe",
+    };
+
+    /// <summary>
+    /// Overlays (Xbox Game Bar, Windows-Oberflächen, durchklickbare Einblendungen) decken den Monitor
+    /// absichtlich ab – die dürfen nicht auf eine Hälfte verkleinert werden.
+    /// </summary>
+    private static bool IsOverlay(IntPtr h)
+    {
+        if (Win.IsCloaked(h)) return true;
+        var cls = Win.ClassName(h);
+        if (cls is "Windows.UI.Core.CoreWindow" or "ApplicationFrameWindow") return true;
+        long ex = Win.ExStyle(h);
+        if ((ex & 0x20 /* WS_EX_TRANSPARENT */) != 0) return true;
+        return OverlayExes.Contains(Win.ExeName(h));
     }
 
     /// <summary>Fenster ist gerade "Vollbild auf einer Hälfte" (Leiste dort soll dahinter).</summary>
