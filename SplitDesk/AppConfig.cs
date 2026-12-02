@@ -44,6 +44,9 @@ internal sealed class AppConfig
     /// <summary>Vollbild (z. B. YouTube, F11) nur auf der Hälfte, auf der das Fenster liegt.</summary>
     public bool HalfFullscreen { get; set; } = true;
 
+    /// <summary>Neue Versionen automatisch von GitHub laden und installieren.</summary>
+    public bool AutoUpdate { get; set; } = true;
+
     /// <summary>Maus im Spiel auf die Spielhälfte begrenzen.</summary>
     public bool ClipCursorInGames { get; set; } = false;
 

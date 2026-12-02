@@ -24,7 +24,11 @@ internal sealed class TrayApp : ApplicationContext
     private readonly List<int> _registeredHotkeys = new();
     private bool _cleanedUp;
 
-    public TrayApp(bool showSettings, EventWaitHandle? showSignal)
+    private readonly System.Windows.Forms.Timer _updateTimer = new();
+    private bool _updating;
+    private string _updateText = $"Version {Updater.Current.ToString(3)}";
+
+    public TrayApp(bool showSettings, EventWaitHandle? showSignal, bool updated = false)
     {
         _cfg = AppConfig.Load();
 
@@ -99,6 +103,75 @@ internal sealed class TrayApp : ApplicationContext
                 null, -1, false);
 
         if (showSettings) ShowSettings();
+
+        if (updated)
+            Balloon("SplitDesk aktualisiert", $"Jetzt auf Version {Updater.Current.ToString(3)}.");
+
+        // Updates: 20 s nach dem Start, danach alle 6 Stunden
+        _updateTimer.Interval = 20_000;
+        _updateTimer.Tick += (_, _) =>
+        {
+            _updateTimer.Interval = 6 * 60 * 60 * 1000;
+            if (_cfg.AutoUpdate) _ = CheckForUpdates(manual: false);
+        };
+        _updateTimer.Start();
+    }
+
+    // ---------------- Updates ----------------
+
+    private void SetUpdateText(string text, bool busy = false)
+    {
+        _updateText = text;
+        _settings?.SetUpdateStatus(text, busy);
+    }
+
+    private async Task CheckForUpdates(bool manual)
+    {
+        if (_updating) return;
+        _updating = true;
+        try
+        {
+            SetUpdateText("Suche nach Updates …", busy: true);
+            var release = await Updater.CheckAsync();
+            var current = Updater.Current;
+            if (release == null)
+            {
+                SetUpdateText($"Version {current.ToString(3)} – Update-Prüfung fehlgeschlagen");
+                return;
+            }
+            if (release.Version <= current)
+            {
+                SetUpdateText($"Version {current.ToString(3)} – aktuell");
+                return;
+            }
+
+            SetUpdateText($"Lade Version {release.Version.ToString(3)} …", busy: true);
+            var file = await Updater.DownloadAsync(release);
+            if (file == null)
+            {
+                SetUpdateText($"Download von {release.Version.ToString(3)} fehlgeschlagen");
+                return;
+            }
+
+            // Nicht mitten im Spiel neu starten – warten, bis kein Spiel/Vollbild mehr vorne ist
+            while (_games.CurrentGameExe != null && !manual)
+            {
+                SetUpdateText($"Version {release.Version.ToString(3)} bereit – wird nach dem Spiel installiert");
+                await Task.Delay(30_000);
+            }
+
+            SetUpdateText($"Installiere Version {release.Version.ToString(3)} …", busy: true);
+            if (Updater.Install(file))
+            {
+                ExitThread(); // neue Version übernimmt
+                return;
+            }
+            SetUpdateText("Installation fehlgeschlagen (Details im Log)");
+        }
+        finally
+        {
+            _updating = false;
+        }
     }
 
     // ---------------- Einstellungsfenster ----------------
@@ -109,11 +182,13 @@ internal sealed class TrayApp : ApplicationContext
         {
             _settings = new SettingsForm(() => _cfg, RunningExes);
             _settings.SettingsChanged += OnSettingsChanged;
+            _settings.UpdateCheckRequested += () => _ = CheckForUpdates(manual: true);
         }
 
         if (!_settings.Visible)
         {
             _settings.LoadFromConfig();
+            _settings.SetUpdateStatus(_updateText, _updating);
             UpdateStatus();
             _settings.Show();
             // Mittig auf der Hälfte, auf der die Maus gerade ist
@@ -375,6 +450,7 @@ internal sealed class TrayApp : ApplicationContext
         if (_cleanedUp) return;
         _cleanedUp = true;
         try { _timer?.Stop(); } catch { }
+        try { _updateTimer.Stop(); } catch { }
         try { _showWait?.Unregister(null); } catch { }
         try { _games?.Dispose(); } catch { }
         try { _zones?.Dispose(); } catch { }

@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -18,3 +21,21 @@ jobs:
         with:
           name: SplitDesk
           path: out/SplitDesk.exe
+
+      # Für die automatischen Updates: jede Version als GitHub-Release mit der .exe
+      - name: Release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          $v = ([xml](Get-Content SplitDesk/SplitDesk.csproj)).Project.PropertyGroup.Version
+          $tag = "v$v"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            $notes = if ($env:NOTES) { $env:NOTES } else { "SplitDesk $tag" }
+            gh release create $tag out/SplitDesk.exe --title "SplitDesk $tag" --notes "$notes"
+          } else {
+            gh release upload $tag out/SplitDesk.exe --clobber
+          }

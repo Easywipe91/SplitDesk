@@ -14,8 +14,16 @@ internal static class Program
 
         bool background = args.Any(a => a.Equals("--background", StringComparison.OrdinalIgnoreCase));
 
+        bool updated = args.Any(a => a.Equals("--updated", StringComparison.OrdinalIgnoreCase));
+
         using var mutex = new Mutex(true, "SplitDesk_SingleInstance", out bool isNew);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "SplitDesk_ShowSettings");
+        if (!isNew && updated)
+        {
+            // Nach einem Update: warten, bis sich die alte Version beendet hat
+            try { isNew = mutex.WaitOne(20000); }
+            catch (AbandonedMutexException) { isNew = true; }
+        }
         if (!isNew)
         {
             // Läuft schon: dort die Einstellungen öffnen
@@ -46,7 +54,8 @@ internal static class Program
         try
         {
             Log.Write($"Start v{Application.ProductVersion}");
-            app = new TrayApp(showSettings: !background, showSignal);
+            Updater.CleanupOld();
+            app = new TrayApp(showSettings: !background, showSignal, updated);
             Application.Run(app);
         }
         catch (Exception ex)

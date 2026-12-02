@@ -29,12 +29,18 @@ internal sealed class SettingsForm : Form
     private readonly Button _addRunning = new();
     private readonly Button _remove = new();
     private readonly CheckBox _autostart = new();
+    private readonly CheckBox _autoUpdate = new();
+    private readonly Button _checkUpdate = new();
+    private readonly Label _updateStatus = new();
     private readonly Label _status = new();
 
     public bool AllowClose { get; set; }
 
     /// <summary>Konfiguration wurde geändert und soll angewendet werden.</summary>
     public event Action? SettingsChanged;
+
+    /// <summary>"Jetzt prüfen" wurde geklickt.</summary>
+    public event Action? UpdateCheckRequested;
 
     public SettingsForm(Func<AppConfig> cfg, Func<IEnumerable<string>> runningExes)
     {
@@ -50,7 +56,7 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(480, 778);
+        ClientSize = new Size(480, 836);
 
         // ---- Aufteilung & Fenster ----
         var g1 = Group("Aufteilung && Fenster", 10, 126);
@@ -164,7 +170,16 @@ internal sealed class SettingsForm : Form
         Place(this, _autostart, 14, 726);
         _status.AutoSize = true;
         _status.Text = "Läuft";
-        Place(this, _status, 14, 752);
+        _autoUpdate.Text = "Automatisch aktualisieren";
+        _autoUpdate.AutoSize = true;
+        Place(this, _autoUpdate, 14, 752);
+        _checkUpdate.Text = "Jetzt nach Updates suchen";
+        Place(this, _checkUpdate, 290, 748, 176, 27);
+        _updateStatus.AutoSize = true;
+        _updateStatus.ForeColor = SystemColors.GrayText;
+        _updateStatus.Text = $"Version {Updater.Current.ToString(3)}";
+        Place(this, _updateStatus, 14, 780);
+        Place(this, _status, 14, 806);
 
         ResumeLayout(false);
         PerformLayout();
@@ -265,6 +280,8 @@ internal sealed class SettingsForm : Form
         _games.SelectedIndexChanged += (_, _) => _remove.Enabled = _games.SelectedIndex >= 0;
 
         _autostart.CheckedChanged += (_, _) => { if (!_loading) Autostart.Set(_autostart.Checked); };
+        _autoUpdate.CheckedChanged += (_, _) => { if (!_loading) { _cfg().AutoUpdate = _autoUpdate.Checked; Changed(); } };
+        _checkUpdate.Click += (_, _) => UpdateCheckRequested?.Invoke();
     }
 
     private void Changed()
@@ -327,6 +344,7 @@ internal sealed class SettingsForm : Form
             _gameSide.SelectedIndex = cfg.GamesOnLeft ? 0 : 1;
             _clip.Checked = cfg.ClipCursorInGames;
             _autostart.Checked = Autostart.IsEnabled;
+            _autoUpdate.Checked = cfg.AutoUpdate;
             ReloadGames();
             UpdateEnabled();
         }
@@ -346,6 +364,12 @@ internal sealed class SettingsForm : Form
         _games.EndUpdate();
         if (selected != null && _games.Items.Contains(selected)) _games.SelectedItem = selected;
         _remove.Enabled = _games.SelectedIndex >= 0;
+    }
+
+    public void SetUpdateStatus(string text, bool busy = false)
+    {
+        _updateStatus.Text = text;
+        _checkUpdate.Enabled = !busy;
     }
 
     public void SetStatus(string text)
