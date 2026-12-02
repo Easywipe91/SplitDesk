@@ -131,8 +131,7 @@ internal sealed class TrayApp : ApplicationContext
 
         if (showSettings) ShowSettings();
 
-        if (updated)
-            Balloon("SplitDesk aktualisiert", $"Jetzt auf Version {Updater.Current.ToString(3)}.");
+        if (updated) ShowWhatsNew();
 
         // Updates: 20 s nach dem Start, danach alle 6 Stunden
         _updateTimer.Interval = 20_000;
@@ -145,6 +144,36 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     // ---------------- Updates ----------------
+
+    /// <summary>Nach einem Update: Änderungen anzeigen (oder zumindest kurz melden).</summary>
+    private void ShowWhatsNew()
+    {
+        var version = Updater.Current.ToString(3);
+        string? notes = null;
+        try
+        {
+            if (File.Exists(Updater.WhatsNewFile))
+            {
+                notes = File.ReadAllText(Updater.WhatsNewFile).Trim();
+                File.Delete(Updater.WhatsNewFile);
+            }
+        }
+        catch { }
+
+        if (string.IsNullOrWhiteSpace(notes))
+        {
+            Balloon("SplitDesk aktualisiert", $"Jetzt auf Version {version}.");
+            return;
+        }
+
+        var form = new WhatsNewForm(version, notes);
+        var zone = _layout.WorkFor(Cursor.Position);
+        form.Location = new Point(
+            zone.Left + Math.Max(0, (zone.Width - form.Width) / 2),
+            zone.Top + Math.Max(0, (zone.Height - form.Height) / 2));
+        form.FormClosed += (_, _) => form.Dispose();
+        form.Show();
+    }
 
     private void SetUpdateText(string text, bool busy = false)
     {
@@ -187,6 +216,15 @@ internal sealed class TrayApp : ApplicationContext
                 await Task.Delay(30_000);
             }
 
+            // Änderungen für "Was ist neu" nach dem Neustart bereitlegen
+            var notes = await Updater.NotesBetweenAsync(current, release.Version) ?? release.Notes;
+            try
+            {
+                Directory.CreateDirectory(AppConfig.Dir);
+                File.WriteAllText(Updater.WhatsNewFile, notes);
+            }
+            catch { /* nicht kritisch */ }
+
             SetUpdateText($"Installiere Version {release.Version.ToString(3)} …", busy: true);
             if (Updater.Install(file))
             {
@@ -210,6 +248,16 @@ internal sealed class TrayApp : ApplicationContext
             _settings = new SettingsForm(() => _cfg, RunningExes);
             _settings.SettingsChanged += OnSettingsChanged;
             _settings.UpdateCheckRequested += () => _ = CheckForUpdates(manual: true);
+            _settings.ImportRequested += loaded =>
+            {
+                _cfg = loaded;
+                _cfg.Save();
+                ApplyNewLayout();
+                foreach (var bar in Bars) bar.ReloadPinsNow();
+                _zones.ApplyRules();
+                _settings?.LoadFromConfig();
+                Balloon("SplitDesk", "Einstellungen geladen");
+            };
             _settings.RuleChanged += exe =>
             {
                 _cfg.Save();
@@ -496,6 +544,7 @@ internal sealed class TrayApp : ApplicationContext
         if (_cfg.IsGame(exe))
         {
             _cfg.Games.RemoveAll(g => AppConfig.Normalize(g) == AppConfig.Normalize(exe));
+            _cfg.FullMonitorGames.RemoveAll(g => AppConfig.Normalize(g) == AppConfig.Normalize(exe));
             _games.ReleaseCursor();
             Balloon("Spiel entfernt", $"{exe} wird nicht mehr verwaltet. Rahmen kommt nach Neustart des Spiels zurück.");
         }

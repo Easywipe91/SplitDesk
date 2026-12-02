@@ -62,6 +62,52 @@ internal static class Updater
         }
     }
 
+    /// <summary>
+    /// Änderungen aller Versionen nach <paramref name="from"/> bis einschließlich <paramref name="to"/>,
+    /// neueste zuerst (aus den Release-Texten, ohne technische Zusatzzeilen).
+    /// </summary>
+    public static async Task<string?> NotesBetweenAsync(Version from, Version to)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, LatestApi.Replace("/latest", "?per_page=30"));
+            req.Headers.UserAgent.ParseAdd("SplitDesk-Updater");
+            req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var resp = await Http.SendAsync(req);
+            if (!resp.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+
+            var parts = new List<(Version v, string text)>();
+            foreach (var rel in doc.RootElement.EnumerateArray())
+            {
+                var tag = rel.GetProperty("tag_name").GetString() ?? "";
+                if (!Version.TryParse(tag.TrimStart('v', 'V'), out var v) || v <= from || v > to) continue;
+                var body = rel.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+                parts.Add((v, $"Version {v.ToString(3)}{Environment.NewLine}{CleanNotes(body)}"));
+            }
+            if (parts.Count == 0) return null;
+            return string.Join(Environment.NewLine + Environment.NewLine,
+                parts.OrderByDescending(p => p.v).Select(p => p.text));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Technische Zeilen (Co-Autor, Sitzungslink) aus dem Release-Text entfernen.</summary>
+    private static string CleanNotes(string body)
+    {
+        var lines = body.Replace("\r\n", "\n").Split('\n')
+            .Where(l => !l.StartsWith("Co-Authored-By:", StringComparison.OrdinalIgnoreCase)
+                        && !l.StartsWith("Claude-Session:", StringComparison.OrdinalIgnoreCase))
+            .Select(l => l.TrimEnd());
+        return string.Join(Environment.NewLine, lines).Trim();
+    }
+
+    /// <summary>Datei, in der die neuen Änderungen für den Neustart liegen.</summary>
+    public static string WhatsNewFile => Path.Combine(AppConfig.Dir, "whatsnew.txt");
+
     /// <summary>Lädt die neue .exe neben die laufende (SplitDesk.new.exe).</summary>
     public static async Task<string?> DownloadAsync(Release release)
     {

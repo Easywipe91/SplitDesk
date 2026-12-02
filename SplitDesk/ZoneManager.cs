@@ -107,7 +107,7 @@ internal sealed class ZoneManager : IDisposable
             // Normale Lage merken, damit wir später wissen, auf welche Hälfte das Vollbild gehört
             if (r.Width > 0 && r.Width < lay.Monitor.Width)
                 _lastSide[h] = Win.Center(r).X < lay.SplitX;
-            if (!_fullFix.ContainsKey(h) && _halfFull.TryGetValue(h, out var side) && r != (side ? lay.LeftZone : lay.RightZone))
+            if (!_fullFix.ContainsKey(h) && _halfFull.TryGetValue(h, out var side) && r != lay.WorkFor(side))
                 _halfFull.Remove(h); // Vollbild verlassen
             return false;
         }
@@ -134,13 +134,12 @@ internal sealed class ZoneManager : IDisposable
     {
         try
         {
-            _games.MarkFullscreen(h); // Windows-Taskleiste legt sich dahinter
             int stable = 0;
             for (int i = 0; i < 40 && stable < 6; i++)
             {
                 if (!Native.IsWindow(h) || !_halfFull.ContainsKey(h)) return;
                 var lay = _layout();
-                var zone = left ? lay.LeftZone : lay.RightZone;
+                var zone = lay.WorkFor(left); // Hälfte über der Taskleiste
                 var r = Win.Rect(h);
                 if (r == zone)
                 {
@@ -192,7 +191,7 @@ internal sealed class ZoneManager : IDisposable
     {
         if (!_halfFull.TryGetValue(h, out var left)) return false;
         var lay = _layout();
-        return Win.Rect(h) == (left ? lay.LeftZone : lay.RightZone);
+        return Win.Rect(h) == lay.WorkFor(left);
     }
 
     private async Task HandleNativeMaximize(IntPtr h)

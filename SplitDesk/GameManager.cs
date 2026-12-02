@@ -80,9 +80,13 @@ internal sealed class GameManager : IDisposable
         Enforce(h, _layout());
     }
 
+    /// <summary>Hälfte des Spiels – oder der ganze Monitor, wenn so eingestellt.</summary>
+    private Rectangle ZoneFor(IntPtr h, Layout lay) =>
+        _cfg().IsFullMonitorGame(Win.ExeName(h)) ? lay.Monitor : lay.GameZone;
+
     private void Enforce(IntPtr h, Layout lay)
     {
-        var zone = lay.GameZone;
+        var zone = ZoneFor(h, lay);
 
         long style = Win.Style(h);
         long ex = Win.ExStyle(h);
@@ -145,7 +149,7 @@ internal sealed class GameManager : IDisposable
             // Nur setzen, wenn das Spiel nicht schon selbst enger begrenzt
             Native.GetClipCursor(out var current);
             var cur = current.ToRectangle();
-            var zone = _layout().GameZone;
+            var zone = ZoneFor(fg, _layout());
             if (!zone.Contains(cur) || cur == _layout().Monitor || !_clipActive)
             {
                 var r = Native.RECT.From(zone);

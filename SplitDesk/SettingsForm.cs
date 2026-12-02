@@ -44,6 +44,17 @@ internal sealed class SettingsForm : Form
     private readonly Button _addFile = new();
     private readonly Button _addRunning = new();
     private readonly Button _remove = new();
+    private readonly CheckBox _gameFull = new();
+
+    // Sichern / Laden
+    private readonly Button _export = new();
+    private readonly Button _import = new();
+
+    /// <summary>Eintrag in der Spieleliste.</summary>
+    private sealed record GameItem(string Exe, bool Full)
+    {
+        public override string ToString() => Full ? $"{Exe}   (ganzer Monitor)" : Exe;
+    }
 
     // Unten
     private readonly CheckBox _autostart = new();
@@ -59,6 +70,9 @@ internal sealed class SettingsForm : Form
 
     /// <summary>Regel für ein Programm wurde hinzugefügt oder geändert (Exe-Name).</summary>
     public event Action<string>? RuleChanged;
+
+    /// <summary>Gesicherte Einstellungen sollen übernommen werden.</summary>
+    public event Action<AppConfig>? ImportRequested;
 
     /// <summary>"Jetzt prüfen" wurde geklickt.</summary>
     public event Action? UpdateCheckRequested;
@@ -134,6 +148,11 @@ internal sealed class SettingsForm : Form
 
         Hint(p, "Am linken bzw. rechten Bildschirmrand abgelegte Fenster landen ebenfalls passgenau " +
                 "auf der äußeren Hälfte.", 196);
+
+        _export.Text = "Einstellungen sichern …";
+        Place(p, _export, 12, 246, 170, 27);
+        _import.Text = "Einstellungen laden …";
+        Place(p, _import, 190, 246, 170, 27);
     }
 
     private void BuildTaskbar(Control p)
@@ -205,13 +224,14 @@ internal sealed class SettingsForm : Form
         Check(p, _clip, "Maus im Spiel festhalten", 46);
         Lbl(p, "Gespeicherte Spiele:", 12, 74);
         _games.IntegralHeight = false;
-        Place(p, _games, 12, 94, 300, 200);
+        Place(p, _games, 12, 94, 300, 170);
         _addFile.Text = "Hinzufügen …";
         Place(p, _addFile, 322, 94, 120, 27);
         _addRunning.Text = "Laufendes Programm ▾";
         Place(p, _addRunning, 322, 127, 120, 27);
         _remove.Text = "Entfernen";
         Place(p, _remove, 322, 160, 120, 27);
+        Check(p, _gameFull, "Ausgewähltes Spiel über den ganzen Monitor (z. B. 32:9)", 272);
         Hint(p, "Tipp: Im Spiel „Randlos“ oder „Fenster“ wählen und Strg+Alt+G drücken – " +
                 "dann wird es hier gespeichert.", 302);
     }
@@ -360,7 +380,20 @@ internal sealed class SettingsForm : Form
         _addRunning.Click += (_, _) => ShowRunningMenu(_addRunning, exe => !_cfg().IsGame(exe), AddGame);
         _remove.Click += (_, _) => RemoveSelectedGame();
         _games.KeyDown += (_, e) => { if (e.KeyCode == Keys.Delete) RemoveSelectedGame(); };
-        _games.SelectedIndexChanged += (_, _) => _remove.Enabled = _games.SelectedIndex >= 0;
+        _games.SelectedIndexChanged += (_, _) => UpdateGameControls();
+        _gameFull.CheckedChanged += (_, _) =>
+        {
+            if (_loading || _games.SelectedItem is not GameItem item) return;
+            var cfg = _cfg();
+            cfg.FullMonitorGames.RemoveAll(g => AppConfig.Normalize(g) == item.Exe);
+            if (_gameFull.Checked) cfg.FullMonitorGames.Add(item.Exe);
+            ReloadGames();
+            Changed();
+        };
+
+        // Sichern / Laden
+        _export.Click += (_, _) => ExportSettings();
+        _import.Click += (_, _) => ImportSettings();
 
         // Unten
         _autostart.CheckedChanged += (_, _) => { if (!_loading) Autostart.Set(_autostart.Checked); };
@@ -491,10 +524,65 @@ internal sealed class SettingsForm : Form
 
     private void RemoveSelectedGame()
     {
-        if (_games.SelectedItem is not string exe) return;
-        _cfg().Games.RemoveAll(g => AppConfig.Normalize(g) == exe);
+        if (_games.SelectedItem is not GameItem item) return;
+        var cfg = _cfg();
+        cfg.Games.RemoveAll(g => AppConfig.Normalize(g) == item.Exe);
+        cfg.FullMonitorGames.RemoveAll(g => AppConfig.Normalize(g) == item.Exe);
         ReloadGames();
         Changed();
+    }
+
+    private void UpdateGameControls()
+    {
+        var item = _games.SelectedItem as GameItem;
+        _remove.Enabled = _gameFull.Enabled = item != null;
+        bool wasLoading = _loading;
+        _loading = true;
+        _gameFull.Checked = item?.Full ?? false;
+        _loading = wasLoading;
+    }
+
+    // ---- Sichern / Laden ----
+
+    private void ExportSettings()
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Title = "Einstellungen sichern",
+            Filter = "SplitDesk-Einstellungen (*.json)|*.json",
+            FileName = $"SplitDesk-Einstellungen-{DateTime.Now:yyyy-MM-dd}.json",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            _cfg().SaveTo(dlg.FileName);
+            MessageBox.Show(this, "Einstellungen gesichert.", "SplitDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Sichern fehlgeschlagen:\n" + ex.Message, "SplitDesk", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ImportSettings()
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = "Einstellungen laden",
+            Filter = "SplitDesk-Einstellungen (*.json)|*.json",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        var loaded = AppConfig.LoadFrom(dlg.FileName);
+        if (loaded == null)
+        {
+            MessageBox.Show(this, "Die Datei enthält keine gültigen SplitDesk-Einstellungen.", "SplitDesk",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (MessageBox.Show(this, "Aktuelle Einstellungen durch die gesicherten ersetzen?", "SplitDesk",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        ImportRequested?.Invoke(loaded);
     }
 
     private void UpdateSplitLabel() =>
@@ -544,14 +632,27 @@ internal sealed class SettingsForm : Form
 
     public void ReloadGames()
     {
-        var selected = _games.SelectedItem as string;
-        _games.BeginUpdate();
-        _games.Items.Clear();
-        foreach (var g in _cfg().Games.Select(AppConfig.Normalize).Distinct().OrderBy(g => g))
-            _games.Items.Add(g);
-        _games.EndUpdate();
-        if (selected != null && _games.Items.Contains(selected)) _games.SelectedItem = selected;
-        _remove.Enabled = _games.SelectedIndex >= 0;
+        var cfg = _cfg();
+        var selected = (_games.SelectedItem as GameItem)?.Exe;
+        bool wasLoading = _loading;
+        _loading = true;
+        try
+        {
+            _games.BeginUpdate();
+            _games.Items.Clear();
+            foreach (var g in cfg.Games.Select(AppConfig.Normalize).Distinct().OrderBy(g => g))
+            {
+                var item = new GameItem(g, cfg.IsFullMonitorGame(g));
+                _games.Items.Add(item);
+                if (g == selected) _games.SelectedItem = item;
+            }
+            _games.EndUpdate();
+        }
+        finally
+        {
+            _loading = wasLoading;
+        }
+        UpdateGameControls();
     }
 
     public void SetUpdateStatus(string text, bool busy = false)

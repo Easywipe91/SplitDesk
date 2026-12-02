@@ -68,6 +68,12 @@ internal sealed class AppConfig
     /// <summary>Exe-Namen der Spiele, z. B. "eldenring.exe". Mit Strg+Alt+G hinzufügen.</summary>
     public List<string> Games { get; set; } = new();
 
+    /// <summary>Spiele, die über den ganzen Monitor laufen statt auf einer Hälfte (z. B. 32:9).</summary>
+    public List<string> FullMonitorGames { get; set; } = new();
+
+    public bool IsFullMonitorGame(string exe) =>
+        exe.Length > 0 && FullMonitorGames.Any(g => Normalize(g) == Normalize(exe));
+
     /// <summary>Programme, deren Maximieren nicht angefasst wird.</summary>
     public List<string> IgnoreMaximize { get; set; } = new();
 
@@ -148,9 +154,40 @@ internal sealed class AppConfig
         try
         {
             Directory.CreateDirectory(Dir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOpts));
+            SaveTo(FilePath);
         }
         catch { /* best effort */ }
+    }
+
+    /// <summary>Als Datei sichern (Export). Wirft bei Fehlern.</summary>
+    public void SaveTo(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOpts));
+
+    /// <summary>Gesicherte Einstellungen laden (Import). Null, wenn die Datei keine gültigen Einstellungen enthält.</summary>
+    public static AppConfig? LoadFrom(string path)
+    {
+        try
+        {
+            var text = File.ReadAllText(path);
+            using (var doc = JsonDocument.Parse(text, new JsonDocumentOptions
+                   {
+                       CommentHandling = JsonCommentHandling.Skip,
+                       AllowTrailingCommas = true,
+                   }))
+            {
+                // Plausibilität: muss ein Objekt mit typischen SplitDesk-Feldern sein
+                if (doc.RootElement.ValueKind != JsonValueKind.Object
+                    || !doc.RootElement.EnumerateObject().Any(p => p.NameEquals("SplitRatio") || p.NameEquals("Games")))
+                    return null;
+            }
+            var cfg = JsonSerializer.Deserialize<AppConfig>(text, JsonOpts);
+            if (cfg == null) return null;
+            cfg.ConfigVersion = Math.Max(cfg.ConfigVersion, 3);
+            return cfg;
+        }
+        catch
+        {
+            return null;
+        }
     }
 }
 
