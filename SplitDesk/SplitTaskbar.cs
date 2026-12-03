@@ -803,11 +803,23 @@ internal sealed class SplitTaskbar : Form
             ticks++;
             IntPtr main = IntPtr.Zero;
             var fresh = new List<IntPtr>();
+            var companions = new List<IntPtr>();
             Native.EnumWindows((h, _) =>
             {
                 if (!Native.IsWindowVisible(h)) return true;
                 if (!before.Contains(h) && !Win.IsOwnProcess(h)) fresh.Add(h);
                 var cls = Win.ClassName(h);
+                // Windows-7-Startmenü (Start11 "Windows 7"-Stil u. a.): DV2ControlHost + Benutzerbild
+                if (cls == "DV2ControlHost")
+                {
+                    if (main == IntPtr.Zero) main = h;
+                    return true;
+                }
+                if (cls == "Desktop User Picture" || cls == "#32770" && Win.ExeName(h).Equals("explorer.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    companions.Add(h);
+                    return true;
+                }
                 bool isMenu = cls.Contains("MenuContainer", StringComparison.OrdinalIgnoreCase)
                               || cls.Contains("StartMenu", StringComparison.OrdinalIgnoreCase)
                               && !cls.Contains("Experience", StringComparison.OrdinalIgnoreCase);
@@ -836,6 +848,15 @@ internal sealed class SplitTaskbar : Form
             int y = barTop - r.Height;
             if (r.X != x || r.Y != y)
             {
+                // Begleitfenster (Benutzerbild, Dialog-Hülle) gleich mit verschieben
+                int dx = x - r.X, dy = y - r.Y;
+                foreach (var c in companions)
+                {
+                    var cr = Win.Rect(c);
+                    if (!Rectangle.Inflate(r, R(80), R(80)).IntersectsWith(cr)) continue;
+                    Native.SetWindowPos(c, IntPtr.Zero, cr.X + dx, cr.Y + dy, 0, 0,
+                        Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+                }
                 bool ok = Native.SetWindowPos(main, IntPtr.Zero, x, y, 0, 0,
                     Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
                 if (ticks < 80 && !ok) Log.Write($"Startmenü verschieben fehlgeschlagen ({Win.ClassName(main)})");
