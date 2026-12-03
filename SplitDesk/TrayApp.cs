@@ -20,6 +20,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _tray;
     private SettingsForm? _settings;
     private readonly RegisteredWaitHandle? _showWait;
+    private readonly EventWaitHandle _exitSignal = new(false, EventResetMode.AutoReset, Program.ExitSignalName);
+    private readonly RegisteredWaitHandle? _exitWait;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly List<int> _registeredHotkeys = new();
     private bool _cleanedUp;
@@ -138,14 +140,19 @@ internal sealed class TrayApp : ApplicationContext
                 (_, _) => { try { _bar.BeginInvoke(new Action(ShowSettings)); } catch { } },
                 null, -1, false);
 
+        // Deinstallation (oder ein Skript) bittet um sauberes Beenden
+        _exitWait = ThreadPool.RegisterWaitForSingleObject(_exitSignal,
+            (_, _) => { try { _bar.BeginInvoke(new Action(ExitThread)); } catch { } },
+            null, -1, true);
+
         if (showSettings) ShowSettings();
 
         if (updated) ShowWhatsNew();
         if (recovered)
-            Balloon("SplitDesk neu gestartet", "SplitDesk wurde nach einem Fehler automatisch neu gestartet.");
+            Balloon(L.T("SplitDesk neu gestartet", "SplitDesk restarted"), L.T("SplitDesk wurde nach einem Fehler automatisch neu gestartet.", "SplitDesk was restarted automatically after an error."));
         if (rolledBack != null)
-            Balloon("Update zurückgenommen",
-                $"Version {rolledBack} lief nicht stabil – zurück auf {Updater.Current.ToString(3)}. Sie wird übersprungen.");
+            Balloon(L.T("Update zurückgenommen", "Update rolled back"),
+                L.T($"Version {rolledBack} lief nicht stabil – zurück auf {Updater.Current.ToString(3)}. Sie wird übersprungen.", $"Version {rolledBack} was not stable – back to {Updater.Current.ToString(3)}. It will be skipped."));
 
         // Nach 30 s ohne Probleme: Update bestätigen, alte Datei aufräumen
         _healthTimer.Tick += (_, _) =>
@@ -184,7 +191,7 @@ internal sealed class TrayApp : ApplicationContext
 
         if (string.IsNullOrWhiteSpace(notes))
         {
-            Balloon("SplitDesk aktualisiert", $"Jetzt auf Version {version}.");
+            Balloon(L.T("SplitDesk aktualisiert", "SplitDesk updated"), L.T($"Jetzt auf Version {version}.", $"Now on version {version}."));
             return;
         }
 
@@ -209,37 +216,37 @@ internal sealed class TrayApp : ApplicationContext
         _updating = true;
         try
         {
-            SetUpdateText("Suche nach Updates …", busy: true);
+            SetUpdateText(L.T("Suche nach Updates …", "Checking for updates …"), busy: true);
             var release = await Updater.CheckAsync();
             var current = Updater.Current;
             if (release == null)
             {
-                SetUpdateText($"Version {current.ToString(3)} – Update-Prüfung fehlgeschlagen");
+                SetUpdateText(L.T($"Version {current.ToString(3)} – Update-Prüfung fehlgeschlagen", $"Version {current.ToString(3)} – update check failed"));
                 return;
             }
             if (release.Version <= current)
             {
-                SetUpdateText($"Version {current.ToString(3)} – aktuell");
+                SetUpdateText(L.T($"Version {current.ToString(3)} – aktuell", $"Version {current.ToString(3)} – up to date"));
                 return;
             }
             if (!manual && _cfg.SkippedVersion == release.Version.ToString(3))
             {
-                SetUpdateText($"Version {current.ToString(3)} – {release.Version.ToString(3)} übersprungen (lief nicht stabil)");
+                SetUpdateText(L.T($"Version {current.ToString(3)} – {release.Version.ToString(3)} übersprungen (lief nicht stabil)", $"Version {current.ToString(3)} – {release.Version.ToString(3)} skipped (was not stable)"));
                 return;
             }
 
-            SetUpdateText($"Lade Version {release.Version.ToString(3)} …", busy: true);
+            SetUpdateText(L.T($"Lade Version {release.Version.ToString(3)} …", $"Downloading version {release.Version.ToString(3)} …"), busy: true);
             var file = await Updater.DownloadAsync(release);
             if (file == null)
             {
-                SetUpdateText($"Download von {release.Version.ToString(3)} fehlgeschlagen");
+                SetUpdateText(L.T($"Download von {release.Version.ToString(3)} fehlgeschlagen", $"Download of {release.Version.ToString(3)} failed"));
                 return;
             }
 
             // Nicht mitten im Spiel neu starten – warten, bis kein Spiel/Vollbild mehr vorne ist
             while (_games.CurrentGameExe != null && !manual)
             {
-                SetUpdateText($"Version {release.Version.ToString(3)} bereit – wird nach dem Spiel installiert");
+                SetUpdateText(L.T($"Version {release.Version.ToString(3)} bereit – wird nach dem Spiel installiert", $"Version {release.Version.ToString(3)} ready – installs after the game"));
                 await Task.Delay(30_000);
             }
 
@@ -252,14 +259,14 @@ internal sealed class TrayApp : ApplicationContext
             }
             catch { /* nicht kritisch */ }
 
-            SetUpdateText($"Installiere Version {release.Version.ToString(3)} …", busy: true);
+            SetUpdateText(L.T($"Installiere Version {release.Version.ToString(3)} …", $"Installing version {release.Version.ToString(3)} …"), busy: true);
             if (Updater.Install(file, release.Version))
             {
                 Guardian.MarkClean();
                 ExitThread(); // neue Version übernimmt
                 return;
             }
-            SetUpdateText("Installation fehlgeschlagen (Details im Log)");
+            SetUpdateText(L.T("Installation fehlgeschlagen (Details im Log)", "Installation failed (details in log)"));
         }
         finally
         {
@@ -285,7 +292,7 @@ internal sealed class TrayApp : ApplicationContext
                 foreach (var bar in Bars) bar.ReloadPinsNow();
                 _zones.ApplyRules();
                 _settings?.LoadFromConfig();
-                Balloon("SplitDesk", "Einstellungen geladen");
+                Balloon("SplitDesk", L.T("Einstellungen geladen", "Settings loaded"));
             };
             _settings.RuleChanged += exe =>
             {
@@ -362,9 +369,9 @@ internal sealed class TrayApp : ApplicationContext
     private void UpdateStatus()
     {
         if (_settings is not { Visible: true }) return;
-        var bar = _cfg.HideWindowsTaskbar ? "eigene Taskleiste" : "Windows-Taskleiste";
-        var game = _games.CurrentGameExe is { } g ? $"Spiel aktiv: {g}" : "kein Spiel im Vordergrund";
-        _settings.SetStatus($"Läuft  →  {bar}, {game}");
+        var bar = _cfg.HideWindowsTaskbar ? L.T("eigene Taskleiste", "own taskbar") : L.T("Windows-Taskleiste", "Windows taskbar");
+        var game = _games.CurrentGameExe is { } g ? L.T($"Spiel aktiv: {g}", $"game active: {g}") : L.T("kein Spiel im Vordergrund", "no game in foreground");
+        _settings.SetStatus(L.T($"Läuft  →  {bar}, {game}", $"Running  →  {bar}, {game}"));
     }
 
     /// <summary>Exe-Namen aller offenen Programmfenster (für "Laufendes Programm").</summary>
@@ -388,6 +395,7 @@ internal sealed class TrayApp : ApplicationContext
         uint dpi = Native.GetDpiForWindow(_bar.Handle);
         if (dpi == 0) dpi = 96;
         int px = (int)Math.Round(_cfg.TaskbarHeight * dpi / 96.0);
+        if (!_cfg.HideWindowsTaskbar) TaskbarHider.RepairWorkArea();
         return Layout.Compute(_cfg, px);
     }
 
@@ -397,6 +405,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             _tickCount++;
             _hider.Enforce();
+            if (!_cfg.HideWindowsTaskbar && _tickCount % 4 == 0) CheckWorkArea();
             _games.Tick();
             foreach (var bar in Bars)
             {
@@ -413,6 +422,18 @@ internal sealed class TrayApp : ApplicationContext
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
+        }
+    }
+
+    /// <summary>Windows-Taskleiste: Arbeitsbereich prüfen und bei Änderung die Hälften neu berechnen.</summary>
+    private void CheckWorkArea()
+    {
+        TaskbarHider.RepairWorkArea();
+        var work = TaskbarHider.CurrentWorkArea();
+        if (Rectangle.Union(_layout.LeftWork, _layout.RightWork) != Rectangle.Intersect(work, _layout.Monitor))
+        {
+            Log.Write($"Arbeitsbereich geändert: {work}");
+            ApplyNewLayout();
         }
     }
 
@@ -543,12 +564,12 @@ internal sealed class TrayApp : ApplicationContext
         {
             var zip = Diagnostics.CreateReport(_layout);
             Diagnostics.ShowInExplorer(zip);
-            Balloon("Fehlerbericht erstellt", Path.GetFileName(zip) + " liegt auf dem Desktop.");
+            Balloon(L.T("Fehlerbericht erstellt", "Error report created"), Path.GetFileName(zip) + L.T(" liegt auf dem Desktop.", " is on the desktop."));
         }
         catch (Exception ex)
         {
             Log.Write("Fehlerbericht: " + ex.Message);
-            MessageBox.Show("Fehlerbericht konnte nicht erstellt werden:\n" + ex.Message, "SplitDesk",
+            MessageBox.Show(L.T("Fehlerbericht konnte nicht erstellt werden:\n", "Could not create error report:\n") + ex.Message, "SplitDesk",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -560,12 +581,12 @@ internal sealed class TrayApp : ApplicationContext
         const uint mods = Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT;
         var keys = new (Hk id, Keys key, string name)[]
         {
-            (Hk.DockLeft, Keys.Left, "Strg+Alt+←"),
-            (Hk.DockRight, Keys.Right, "Strg+Alt+→"),
-            (Hk.Toggle, Keys.Up, "Strg+Alt+↑"),
-            (Hk.Restore, Keys.Down, "Strg+Alt+↓"),
-            (Hk.ToggleGame, Keys.G, "Strg+Alt+G"),
-            (Hk.ToggleClip, Keys.C, "Strg+Alt+C"),
+            (Hk.DockLeft, Keys.Left, L.T("Strg+Alt+←", "Ctrl+Alt+←")),
+            (Hk.DockRight, Keys.Right, L.T("Strg+Alt+→", "Ctrl+Alt+→")),
+            (Hk.Toggle, Keys.Up, L.T("Strg+Alt+↑", "Ctrl+Alt+↑")),
+            (Hk.Restore, Keys.Down, L.T("Strg+Alt+↓", "Ctrl+Alt+↓")),
+            (Hk.ToggleGame, Keys.G, L.T("Strg+Alt+G", "Ctrl+Alt+G")),
+            (Hk.ToggleClip, Keys.C, L.T("Strg+Alt+C", "Ctrl+Alt+C")),
         };
 
         var failed = new List<string>();
@@ -576,7 +597,7 @@ internal sealed class TrayApp : ApplicationContext
         }
 
         if (failed.Count > 0)
-            Balloon("Hotkeys belegt", "Konnte nicht registrieren: " + string.Join(", ", failed));
+            Balloon(L.T("Hotkeys belegt", "Hotkeys in use"), L.T("Konnte nicht registrieren: ", "Could not register: ") + string.Join(", ", failed));
     }
 
     private readonly HashSet<int> _winNumberKeys = new();
@@ -619,7 +640,7 @@ internal sealed class TrayApp : ApplicationContext
             case Hk.ToggleClip:
                 _games.ClipEnabled = !_games.ClipEnabled;
                 if (!_games.ClipEnabled) _games.ReleaseCursor();
-                Balloon("Maus", _games.ClipEnabled ? "Maus bleibt im Spiel" : "Maus frei");
+                Balloon(L.T("Maus", "Mouse"), _games.ClipEnabled ? L.T("Maus bleibt im Spiel", "Mouse stays in game") : L.T("Maus frei", "Mouse free"));
                 break;
         }
     }
@@ -636,12 +657,13 @@ internal sealed class TrayApp : ApplicationContext
             _cfg.Games.RemoveAll(g => AppConfig.Normalize(g) == AppConfig.Normalize(exe));
             _cfg.FullMonitorGames.RemoveAll(g => AppConfig.Normalize(g) == AppConfig.Normalize(exe));
             _games.ReleaseCursor();
-            Balloon("Spiel entfernt", $"{exe} wird nicht mehr verwaltet. Rahmen kommt nach Neustart des Spiels zurück.");
+            Balloon(L.T("Spiel entfernt", "Game removed"), L.T($"{exe} wird nicht mehr verwaltet. Rahmen kommt nach Neustart des Spiels zurück.", $"{exe} is no longer managed. The border returns after restarting the game."));
         }
         else
         {
             _cfg.Games.Add(exe);
-            Balloon("Spiel hinzugefügt", $"{exe} läuft ab jetzt randlos auf der {(_cfg.GamesOnLeft ? "linken" : "rechten")} Hälfte.");
+            Balloon(L.T("Spiel hinzugefügt", "Game added"), L.T($"{exe} läuft ab jetzt randlos auf der {(_cfg.GamesOnLeft ? "linken" : "rechten")} Hälfte.",
+                $"{exe} now runs borderless on the {(_cfg.GamesOnLeft ? "left" : "right")} half."));
         }
         _cfg.Save();
         _games.Tick();
@@ -653,14 +675,14 @@ internal sealed class TrayApp : ApplicationContext
     private ContextMenuStrip BuildMenu()
     {
         var menu = new ContextMenuStrip();
-        var settings = new ToolStripMenuItem("Einstellungen …", null, (_, _) => ShowSettings());
+        var settings = new ToolStripMenuItem(L.T("Einstellungen …", "Settings …"), null, (_, _) => ShowSettings());
         settings.Font = new Font(settings.Font, FontStyle.Bold);
         menu.Items.Add(settings);
-        menu.Items.Add("Konfigurationsdatei öffnen", null, (_, _) => OpenConfig());
-        menu.Items.Add("Windows-Taskleiste kurz zeigen", null, (_, _) => _hider.SetTemporarilyShown(true));
-        menu.Items.Add("Fehlerbericht erstellen", null, (_, _) => CreateReport());
+        menu.Items.Add(L.T("Konfigurationsdatei öffnen", "Open config file"), null, (_, _) => OpenConfig());
+        menu.Items.Add(L.T("Windows-Taskleiste kurz zeigen", "Show Windows taskbar briefly"), null, (_, _) => _hider.SetTemporarilyShown(true));
+        menu.Items.Add(L.T("Fehlerbericht erstellen", "Create error report"), null, (_, _) => CreateReport());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Beenden", null, (_, _) => ExitThread());
+        menu.Items.Add(L.T("Beenden", "Exit"), null, (_, _) => ExitThread());
         menu.Opening += (_, _) => menu.Items[2].Visible = _cfg.HideWindowsTaskbar;
         return menu;
     }
@@ -688,6 +710,7 @@ internal sealed class TrayApp : ApplicationContext
         try { _updateTimer.Stop(); } catch { }
         try { _healthTimer.Stop(); } catch { }
         try { _showWait?.Unregister(null); } catch { }
+        try { _exitWait?.Unregister(null); } catch { }
         try { _games?.Dispose(); } catch { }
         try { _keys?.Dispose(); } catch { }
         try { _zones?.Dispose(); } catch { }

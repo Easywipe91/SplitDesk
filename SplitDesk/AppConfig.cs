@@ -59,6 +59,25 @@ internal sealed class AppConfig
     /// <summary>Fensterpositionen nach Standby / Monitor-Aus wiederherstellen.</summary>
     public bool RestoreLayout { get; set; } = true;
 
+    /// <summary>Programme öffnen sich dort, wo sie zuletzt angedockt waren.</summary>
+    public bool RememberPlaces { get; set; } = true;
+
+    /// <summary>Zuletzt genutzter Platz je Programm (Exe → "Left:Full", "Right:ColLeft" …).</summary>
+    public Dictionary<string, string> LastPlaces { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Programme, deren Vollbild die volle Höhe braucht (wehren sich sonst, z. B. Edge).</summary>
+    public List<string> FullHeightFullscreen { get; set; } = new();
+
+    public static string PlaceKey(bool left, SlotKind kind) => $"{(left ? "Left" : "Right")}:{kind}";
+
+    public static (bool left, SlotKind kind)? ParsePlace(string? place)
+    {
+        if (string.IsNullOrEmpty(place)) return null;
+        var parts = place.Split(':');
+        if (parts.Length != 2 || !Enum.TryParse(parts[1], out SlotKind kind)) return null;
+        return (!parts[0].Equals("Right", StringComparison.OrdinalIgnoreCase), kind);
+    }
+
     /// <summary>Programme, die sich immer auf einer bestimmten Hälfte öffnen.</summary>
     public List<AppRule> AppRules { get; set; } = new();
 
@@ -127,6 +146,7 @@ internal sealed class AppConfig
                 var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), JsonOpts);
                 if (cfg != null)
                 {
+                    cfg.LastPlaces = new Dictionary<string, string>(cfg.LastPlaces ?? new(), StringComparer.OrdinalIgnoreCase);
                     if (cfg.ConfigVersion is >= 2 and < 3)
                     {
                         // v0.5: Taskleiste standardmäßig auf beiden Hälften
@@ -214,6 +234,12 @@ internal sealed class AppRule
     /// <summary>"Left" oder "Right".</summary>
     public string Side { get; set; } = "Left";
 
+    /// <summary>"Full" (ganze Hälfte), "ColLeft" oder "ColRight" (Spalte der Hälfte).</summary>
+    public string Slot { get; set; } = "Full";
+
     [System.Text.Json.Serialization.JsonIgnore]
     public bool OnLeft => !Side.Equals("Right", StringComparison.OrdinalIgnoreCase);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public SlotKind Kind => Enum.TryParse(Slot, out SlotKind k) ? k : SlotKind.Full;
 }

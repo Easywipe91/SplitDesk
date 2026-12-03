@@ -154,7 +154,7 @@ internal static class Updater
                 using (var fs = File.OpenRead(target))
                     actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs));
                 if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Prüfsumme stimmt nicht – Download beschädigt");
+                    throw new InvalidDataException(L.T("Prüfsumme stimmt nicht – Download beschädigt", "Checksum mismatch – download corrupted"));
             }
             else
             {

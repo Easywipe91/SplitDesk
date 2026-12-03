@@ -1,102 +1,113 @@
 # SplitDesk
 
-**Teilt einen Ultrawide-Monitor per Software in zwei Hälften – als wären es zwei Monitore.**
+🇬🇧 English · 🇩🇪 [Deutsch](README.de.md)
 
-Viele Ultrawide-Monitore können sich per Bild-in-Bild (PBP) in zwei Bildschirme aufteilen, verlieren dabei aber
-oft wichtige Funktionen wie HDR, hohe Bildwiederholraten oder VRR (FreeSync/G-Sync). SplitDesk macht die Aufteilung
-stattdessen in Windows: Der Monitor läuft weiter über **ein Kabel** mit allen Funktionen, die er normalerweise hat –
-und Fenster, Spiele und Taskleiste verhalten sich trotzdem wie auf zwei getrennten Bildschirmen.
+**Splits an ultrawide monitor into two halves in software – as if it were two monitors.**
 
-Funktioniert mit jedem breiten Monitor (z. B. 21:9 oder 32:9), die Aufteilung ist frei einstellbar.
+Many ultrawide monitors can split into two screens with picture-by-picture (PBP), but often lose important features
+like HDR, high refresh rates or VRR (FreeSync/G-Sync) in that mode. SplitDesk does the split in Windows instead: the
+monitor keeps running over **one cable** with all its features – and windows, games and the taskbar still behave as if
+there were two separate screens.
 
-## Funktionen
+Works with any wide monitor (e.g. 21:9 or 32:9), the split ratio is adjustable. The interface is English, or German on
+a German Windows.
 
-**Fenster**
-- **Maximieren** füllt nur die Hälfte, auf der das Fenster liegt
-- Jede Hälfte hat **zwei Spalten** – Fenster rasten wie bei Windows nebeneinander ein
-- **Win+Pfeiltasten** wie bei zwei Monitoren, **Einrasten beim Ziehen** an den Rändern und oben (mit Auswahl ganze Hälfte / Spalte)
-- **Snap Assist**: nach dem Einrasten in eine Spalte werden die übrigen Fenster für die freie Spalte angeboten
-- **Vollbild** (z. B. YouTube) bleibt auf der eigenen Hälfte
-- **Programme fest zuweisen**: z. B. Discord öffnet sich immer rechts – auch nach einem Neustart
-- **Layout wiederherstellen** nach Standby oder wenn der Monitor aus- und wieder angeht
+## Features
 
-**Spiele**
-- Gespeicherte Spiele laufen **randlos auf einer Hälfte** – oder auf Wunsch einzeln über den **ganzen Monitor**
-- Taskleiste geht dabei hinter das Spiel, Maus optional auf der Spielhälfte festhalten
+**Windows**
+- **Maximize** fills only the half the window is on
+- Each half has **two columns** – windows snap side by side like in Windows
+- **Win+Arrow keys** like with two monitors, **snapping while dragging** at the edges and at the top (pick whole half / column)
+- **Snap Assist**: after snapping into a column the other windows are offered for the free column
+- **Fullscreen** (e.g. YouTube) stays on its own half
+- **Programs remember their place**: a window opens where it was last docked
+- **Fixed rules**: e.g. Discord always opens on the right (also in a column) – even after a restart
+- **Restore layout** after standby or when the monitor turns off and on again
 
-**Taskleiste (optional)**
-- Eigene **Taskleiste im Windows-11-Stil** auf beiden Hälften (oder nur einer): durchsichtig, angeheftete Apps,
-  Gruppierung, Vorschaubilder, Tray-Symbole hinter dem Pfeil, Uhr, Kontextmenüs, Symbole per Drag & Drop sortieren
-- Alternativ bleibt die normale Windows-Taskleiste
+**Games**
+- Saved games run **borderless on one half** – or individually across the **whole monitor**
+- The taskbar goes behind the game, the mouse can optionally be locked to the game half
 
-**Sonstiges**
-- Einstellungsfenster mit allen Optionen, Autostart im Hintergrund
-- **Automatische Updates** mit „Was ist neu“-Anzeige, Prüfsumme und automatischem Rückfall, falls eine neue Version nicht stabil läuft
-- **Absturzwächter**: stellt nach einem Fehler Taskleiste und Windows-Andocken wieder her und startet SplitDesk neu
-- Einstellungen **sichern und laden**, **Fehlerbericht** als ZIP per Klick
+**Taskbar (optional)**
+- Own **Windows 11 style taskbar** on both halves (or one): transparent, pinned apps, grouping, thumbnails,
+  tray icons behind the arrow, clock, context menus, drag & drop sorting
+- Own **volume** (with output device switch) and **calendar** flyouts right above the clicked bar
+- Or keep the normal Windows taskbar
+
+**Other**
+- Settings window with all options, autostart in the background
+- **Automatic updates** with "What's new", checksum and automatic rollback if a new version isn't stable
+- **Crash guard**: restores taskbar and Windows snapping after an error and restarts SplitDesk
+- **Back up and load** settings, one-click **error report** ZIP
 
 ## Installation
 
-1. Unter [Releases](../../releases/latest) die neueste `SplitDesk.exe` herunterladen.
-2. Falls nötig die [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) installieren.
-3. Die .exe in einen eigenen Ordner legen, in den sie schreiben darf (z. B. `C:\Tools\SplitDesk`, **nicht** unter „Programme“) – sonst funktionieren die automatischen Updates nicht.
-4. `SplitDesk.exe` starten – das Einstellungsfenster öffnet sich. Dort z. B. „Mit Windows starten“ aktivieren.
+1. Download **`SplitDesk-Setup.exe`** from [Releases](../../releases/latest) and run it (no admin rights needed).
+2. If required, install the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) – the installer points this out.
+3. Done: Start menu entry, autostart (optional), uninstall via *Settings → Apps* resets the taskbar and Windows snapping.
 
-Später öffnest du die Einstellungen per Doppelklick aufs Tray-Symbol oder indem du die .exe nochmal startest.
+Without installer: put `SplitDesk.exe` into a folder it can write to (e.g. `C:\Tools\SplitDesk`, **not** under
+"Program Files") – otherwise automatic updates won't work.
 
-**Empfohlen:**
-- Monitor im normalen Modus betreiben (kein PBP/PIP), volle native Auflösung.
-- *Windows-Einstellungen → System → Anzeige → Grafik → Standardgrafikeinstellungen* → **„Optimierungen für Spiele im Fenstermodus“** einschalten (wichtig für HDR und VRR bei randlosen Spielen).
+Open the settings later by double-clicking the tray icon or by starting the .exe again.
 
-## Spiele einrichten
+**Recommended:**
+- Run the monitor in normal mode (no PBP/PIP), full native resolution.
+- *Windows Settings → System → Display → Graphics → Default graphics settings* → turn on
+  **"Optimizations for windowed games"** (important for HDR and VRR in borderless games).
 
-1. Spiel starten und im Spiel **„Randlos“ bzw. „Fenstermodus“** wählen – mit der Auflösung einer Monitorhälfte
-   (z. B. 2560×1440 bei einem 5120×1440-Monitor).
-2. **Strg+Alt+G** drücken – das Spiel wird gespeichert und läuft ab jetzt immer auf seiner Hälfte.
-3. Soll ein Spiel den ganzen Monitor nutzen: *Einstellungen → Spiele* → Spiel auswählen → „über den ganzen Monitor“.
+## Setting up games
 
-## Tastenkürzel
+1. Start the game and choose **"Borderless" or "Windowed"** – with the resolution of one half
+   (e.g. 2560×1440 on a 5120×1440 monitor).
+2. Press **Ctrl+Alt+G** – the game is saved and from now on always runs on its half.
+3. For a game that should use the whole monitor: *Settings → Games* → select the game → "whole monitor".
 
-| Taste | Aktion |
+## Shortcuts
+
+| Key | Action |
 |---|---|
-| Win+← / → | Linke/rechte Spalte der Hälfte, weiter zur Nachbarhälfte bzw. zurück |
-| Win+↑ / ↓ | Ganze Hälfte / ursprüngliche Größe bzw. minimieren |
-| Win+Shift+← / → | Auf die andere Hälfte |
-| Strg+Alt+← / → | Aktives Fenster auf die linke/rechte Hälfte |
-| Strg+Alt+↑ / ↓ | Auf der Hälfte maximieren / ursprüngliche Größe |
-| Strg+Alt+G | Aktives Programm als Spiel speichern / entfernen |
-| Strg+Alt+C | Maus im Spiel festhalten an/aus |
-| Win+1 … 9 | App an Position 1–9 (eigene Taskleiste) |
+| Win+← / → | Left/right column of the half, on to the next half and back |
+| Win+↑ / ↓ | Whole half / original size or minimize |
+| Win+Shift+← / → | To the other half |
+| Ctrl+Alt+← / → | Active window to the left/right half |
+| Ctrl+Alt+↑ / ↓ | Maximize on the half / original size |
+| Ctrl+Alt+G | Save / remove active program as game |
+| Ctrl+Alt+C | Lock mouse in game on/off |
+| Win+1 … 9 | App at position 1–9 (own taskbar) |
 
-**Ziehen mit der Maus:** oben am Rand = Auswahl ganze Hälfte / linke / rechte Spalte ·
-linker bzw. rechter Bildschirmrand = äußere Spalte · kurz auf der Trennlinie verweilen = innere Spalte.
-Solange SplitDesk läuft, ist das Andocken von Windows selbst ausgeschaltet (wird beim Beenden wiederhergestellt).
+**Dragging with the mouse:** top edge = pick whole half / left / right column ·
+left or right screen edge = outer column · pause on the split line = inner column.
+While SplitDesk runs, Windows' own snapping is turned off (restored on exit).
 
-## Gut zu wissen
+## Good to know
 
-- **Exklusives Vollbild** belegt in Windows immer den ganzen Monitor – Spiele deshalb auf „Randlos“ stellen.
-- Manche Spiele bieten HDR nur im exklusiven Vollbild an; das kann kein externes Programm ändern.
-- **Firefox:** Damit Video-Vollbild auf der Hälfte bleibt, in `about:config` den Wert
-  `full-screen-api.ignore-widgets` auf `true` setzen. Chrome, Edge & Co. brauchen das nicht.
-- Windows-eigene Fenster wie Lautstärke, Kalender oder Benachrichtigungen öffnen weiterhin am rechten Monitorrand.
+- **Exclusive fullscreen** always covers the whole monitor in Windows – set games to "Borderless".
+- Some games only offer HDR in exclusive fullscreen; no external program can change that.
+- **Firefox:** to keep video fullscreen on its half, set `full-screen-api.ignore-widgets` to `true` in
+  `about:config`. Chrome, Edge & co. don't need this.
+- Programs that fight fullscreen on a half (e.g. Edge) automatically get the full height.
+- The Windows Start menu, quick settings and notifications still open where Windows puts them.
+  A start menu like [Open-Shell](https://github.com/Open-Shell/Open-Shell-Menu) is opened by SplitDesk above its own start button.
 
-## Notfall
+## Emergency
 
-Normalerweise erledigt das der Absturzwächter automatisch. Falls trotzdem die Taskleiste oder das Windows-Andocken fehlt:
-`Win+R` → Pfad zur `SplitDesk.exe` gefolgt von ` --restore` (oder Explorer im Task-Manager neu starten).
+The crash guard normally handles this automatically. If the taskbar or Windows snapping is still missing:
+`Win+R` → path to `SplitDesk.exe` followed by ` --restore` (or restart Explorer in Task Manager).
 
-Einstellungen und Protokoll liegen unter `%APPDATA%\SplitDesk` (`config.json`, `log.txt`).
+Settings and log are in `%APPDATA%\SplitDesk` (`config.json`, `log.txt`).
 
-## Selbst bauen
+## Building
 
-[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) installieren, dann:
+Install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0), then:
 
 ```
 dotnet publish SplitDesk/SplitDesk.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out
 ```
 
-Ergebnis: `out\SplitDesk.exe`. Jeder Push auf `main` baut außerdem automatisch über GitHub Actions und veröffentlicht ein Release.
+Result: `out\SplitDesk.exe`. Every push to `main` also builds via GitHub Actions (including `SplitDesk-Setup.exe`
+from `installer/SplitDesk.iss` with Inno Setup) and publishes a release.
 
-## Danksagung
+## Credits
 
-Die Tray-Symbole der eigenen Taskleiste nutzen [ManagedShell](https://github.com/cairoshell/ManagedShell) (Cairo Shell), lizenziert unter Apache-2.0.
+The tray icons of the own taskbar use [ManagedShell](https://github.com/cairoshell/ManagedShell) (Cairo Shell), licensed under Apache-2.0.

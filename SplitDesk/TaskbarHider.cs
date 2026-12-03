@@ -54,6 +54,9 @@ internal sealed class TaskbarHider
         Native.SHAppBarMessage(Native.ABM_SETSTATE, ref d);
     }
 
+    /// <summary>Aktueller Arbeitsbereich direkt von Windows (ohne Zwischenspeicher).</summary>
+    public static Rectangle CurrentWorkArea() => GetWorkArea().ToRectangle();
+
     private static Native.RECT GetWorkArea()
     {
         var r = new Native.RECT();
@@ -148,5 +151,42 @@ internal sealed class TaskbarHider
     {
         SetAutoHide(false);
         foreach (var w in TrayWindows()) Native.ShowWindow(w, Native.SW_SHOW);
+        RepairWorkArea();
+    }
+
+    /// <summary>
+    /// Sichtbare (nicht automatisch ausgeblendete) Windows-Taskleiste, die keinen Platz reserviert –
+    /// z. B. nachdem die eigene Leiste aktiv war oder Explorer neu gestartet wurde. Dann würden maximierte
+    /// Fenster bis zum Bildschirmrand gehen. Arbeitsbereich wieder über der Leiste enden lassen.
+    /// </summary>
+    /// <returns>true, wenn korrigiert wurde.</returns>
+    public static bool RepairWorkArea()
+    {
+        try
+        {
+            if (GetAutoHide()) return false;
+            var tray = ExplorerTray();
+            if (tray == IntPtr.Zero || !Native.IsWindowVisible(tray)) return false;
+            var d = BarData();
+            if (Native.SHAppBarMessage(Native.ABM_GETTASKBARPOS, ref d) == IntPtr.Zero) return false;
+            var bar = d.rc.ToRectangle();
+            var mon = Screen.FromRectangle(bar).Bounds;
+            var work = GetWorkArea().ToRectangle();
+            if (!mon.Contains(work) && !work.Contains(mon)) return false; // anderer Monitor
+            if (bar.Height <= 0 || bar.Width < mon.Width / 2) return false;
+
+            Rectangle want;
+            if (bar.Top > mon.Top + mon.Height / 2) // unten
+                want = Rectangle.FromLTRB(mon.Left, mon.Top, mon.Right, bar.Top);
+            else if (bar.Bottom < mon.Bottom - mon.Height / 2) // oben
+                want = Rectangle.FromLTRB(mon.Left, bar.Bottom, mon.Right, mon.Bottom);
+            else return false;
+
+            if (!work.IntersectsWith(bar) || work == want) return false;
+            Log.Write($"Arbeitsbereich ging bis unter die Windows-Taskleiste ({work}) – korrigiert auf {want}");
+            SetWorkArea(Native.RECT.From(want));
+            return true;
+        }
+        catch { return false; }
     }
 }

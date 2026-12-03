@@ -26,7 +26,7 @@ internal sealed class Layout
         if (!cfg.HideWindowsTaskbar)
         {
             // Original-Taskleiste: Arbeitsbereich von Windows verwenden (ohne Taskleiste)
-            var work = Screen.PrimaryScreen!.WorkingArea;
+            var work = TaskbarHider.CurrentWorkArea();
             return new Layout
             {
                 Monitor = mon,

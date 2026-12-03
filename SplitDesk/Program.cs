@@ -2,6 +2,35 @@ namespace SplitDesk;
 
 internal static class Program
 {
+    public const string ExitSignalName = "SplitDesk_Exit";
+
+    private static void Uninstall()
+    {
+        Quit();
+
+        try
+        {
+            var cfg = AppConfig.Load();
+            if (cfg.WindowsSnapBefore is { } snap) Fx.WindowsSnapEnabled = snap;
+            if (cfg.HideWindowsTaskbar) TaskbarHider.EmergencyRestore();
+        }
+        catch { }
+        try { Autostart.Set(false); } catch { }
+    }
+
+    private static void Quit()
+    {
+        try
+        {
+            using (var exit = new EventWaitHandle(false, EventResetMode.AutoReset, ExitSignalName))
+                exit.Set();
+            using var m = new Mutex(false, "SplitDesk_SingleInstance");
+            try { if (m.WaitOne(10000)) m.ReleaseMutex(); }
+            catch (AbandonedMutexException) { }
+        }
+        catch { }
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -18,6 +47,20 @@ internal static class Program
         {
             TaskbarHider.EmergencyRestore();
             Fx.WindowsSnapEnabled = true;
+            return;
+        }
+
+        // Deinstallation: laufende Instanz beenden, Windows-Einstellungen zurücksetzen, Autostart entfernen
+        if (args.Any(a => a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)))
+        {
+            Uninstall();
+            return;
+        }
+
+        // Installer-Update: laufende Instanz sauber beenden
+        if (args.Any(a => a.Equals("--quit", StringComparison.OrdinalIgnoreCase)))
+        {
+            Quit();
             return;
         }
 
@@ -56,7 +99,7 @@ internal static class Program
             Guardian.CrashHappened = true;
             Log.Write("Fehler (UI): " + e.Exception);
             app?.Cleanup();
-            MessageBox.Show(e.Exception.ToString(), "SplitDesk – Fehler", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(e.Exception.ToString(), L.T("SplitDesk – Fehler", "SplitDesk – Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             Application.Exit();
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -73,6 +116,7 @@ internal static class Program
 
             // Frisch installiertes Update startet wiederholt nicht sauber? Dann zurück.
             if (Updater.CheckPendingOnStartup()) return;
+            Installer.SyncVersion();
 
             Guardian.BeginSession();
             app = new TrayApp(showSettings: !background, showSignal, updated, recovered, rolledBack);
@@ -82,8 +126,8 @@ internal static class Program
         {
             Guardian.CrashHappened = true;
             Log.Write("Fehler beim Start: " + ex);
-            MessageBox.Show("SplitDesk konnte nicht starten:\n\n" + ex.Message +
-                            "\n\nDetails stehen in %APPDATA%\\SplitDesk\\log.txt", "SplitDesk",
+            MessageBox.Show(L.T("SplitDesk konnte nicht starten:\n\n", "SplitDesk could not start:\n\n") + ex.Message +
+                            L.T("\n\nDetails stehen in %APPDATA%\\SplitDesk\\log.txt", "\n\nDetails in %APPDATA%\\SplitDesk\\log.txt"), "SplitDesk",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally

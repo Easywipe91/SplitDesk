@@ -324,7 +324,7 @@ internal sealed class TrayFlyout : AcrylicPopup
         if (_cells.Count == 0)
         {
             using var gray = new SolidBrush(Color.FromArgb(200, 200, 200));
-            g.DrawString("Keine weiteren Symbole", TextFont, gray, ClientRectangle, Fx.Center);
+            g.DrawString(L.T("Keine weiteren Symbole", "No more icons"), TextFont, gray, ClientRectangle, Fx.Center);
             return;
         }
         int sz = R(16);
@@ -769,7 +769,7 @@ internal sealed class SnapAssist : AcrylicPopup
     {
         using var white = new SolidBrush(Color.White);
         using var gray = new SolidBrush(Color.FromArgb(190, 190, 195));
-        g.DrawString("Fenster für die freie Seite wählen  ·  Esc = schließen", TextFont, gray, _header, Fx.LeftEllipsis);
+        g.DrawString(L.T("Fenster für die freie Seite wählen  ·  Esc = schließen", "Choose a window for the free side  ·  Esc = close"), TextFont, gray, _header, Fx.LeftEllipsis);
         for (int i = 0; i < _cells.Count; i++)
         {
             var c = _cells[i];

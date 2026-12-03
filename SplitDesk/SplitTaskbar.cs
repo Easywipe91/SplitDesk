@@ -35,6 +35,9 @@ internal sealed class SplitTaskbar : Form
     private readonly TrayHost _tray;
     private readonly ThumbnailPopup _thumbs = new();
     private readonly TrayFlyout _flyout;
+    private readonly SoundFlyout _sound = new();
+    private readonly CalendarFlyout _calendar = new();
+    private string _volumeGlyph = "\uE767";
     private readonly MenuPopup _menu = new();
     private readonly System.Windows.Forms.Timer _popupTimer = new() { Interval = 60 };
     private readonly uint _taskbarCreatedMsg = Native.RegisterWindowMessage("TaskbarCreated");
@@ -222,6 +225,13 @@ internal sealed class SplitTaskbar : Form
 
     public void UpdateClock()
     {
+        // Lautsprecher-Symbol passend zur Lautstärke
+        var glyph = Audio.Glyph(Audio.Get());
+        if (glyph != _volumeGlyph)
+        {
+            _volumeGlyph = glyph;
+            Invalidate(_system);
+        }
         var now = DateTime.Now;
         var text = now.ToString("t") + "|" + now.ToString("d");
         if (text == _clockText) return;
@@ -564,7 +574,7 @@ internal sealed class SplitTaskbar : Form
             var left = new Rectangle(c - half - R(12), _system.Y, R(24), _system.Height);
             var right = new Rectangle(c + half - R(12), _system.Y, R(24), _system.Height);
             g.DrawString(_wifi ? "" : "", _glyphFont, white, left, Fx.Center);
-            g.DrawString("", _glyphFont, white, right, Fx.Center);
+            g.DrawString(_volumeGlyph, _glyphFont, white, right, Fx.Center);
         }
 
         // Uhr
@@ -731,7 +741,7 @@ internal sealed class SplitTaskbar : Form
             Part.Group when hit.Group is { Windows.Count: 0 } g => g.Name,
             Part.Tray => hit.Tray?.Title,
             Part.Clock => DateTime.Now.ToString("D"),
-            Part.Desktop => "Desktop anzeigen",
+            Part.Desktop => L.T("Desktop anzeigen", "Show desktop"),
             _ => null,
         };
         if (text == _tipText) return;
@@ -761,10 +771,12 @@ internal sealed class SplitTaskbar : Form
                 ToggleFlyout();
                 break;
             case Part.System:
-                Win.Tap(Native.VK_LWIN, (byte)'A');
+                if (button == MouseButtons.Left) ToggleSound();
+                else Win.Tap(Native.VK_LWIN, (byte)'A');
                 break;
             case Part.Clock:
-                Win.Tap(Native.VK_LWIN, Native.VK_N);
+                if (button == MouseButtons.Left) ToggleCalendar();
+                else Win.Tap(Native.VK_LWIN, Native.VK_N);
                 break;
             case Part.Desktop:
                 Win.Tap(Native.VK_LWIN, (byte)'D');
@@ -899,6 +911,37 @@ internal sealed class SplitTaskbar : Form
         catch { /* Start fehlgeschlagen */ }
     }
 
+    /// <summary>Hälfte dieser Leiste bis zum oberen Bildschirmrand – dort öffnen Menüs und Flyouts.</summary>
+    private Rectangle PopupClamp()
+    {
+        int top = Screen.FromControl(this).Bounds.Top;
+        return Bounds with { Y = top, Height = Bottom - top };
+    }
+
+    private void ToggleSound()
+    {
+        if (_sound.Visible || _sound.JustClosed) { _sound.CloseFlyout(); return; }
+        HidePopups();
+        _sound.ShowAt(RectangleToScreen(_system), Top, PopupClamp(), _s);
+    }
+
+    private void ToggleCalendar()
+    {
+        if (_calendar.Visible || _calendar.JustClosed) { _calendar.CloseFlyout(); return; }
+        HidePopups();
+        _calendar.ShowAt(RectangleToScreen(_clock), Top, PopupClamp(), _s);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (_system.Contains(e.Location))
+        {
+            Audio.Step(e.Delta / 120);
+            UpdateClock();
+        }
+    }
+
     private void ShowMenu(IEnumerable<MenuPopup.Item> items)
     {
         _thumbs.HideNow();
@@ -913,10 +956,10 @@ internal sealed class SplitTaskbar : Form
         ShowMenu(new[]
         {
             new MenuPopup.Item { Text = "Task-Manager", Glyph = "\uE9D9", Click = () => Start("taskmgr.exe") },
-            new MenuPopup.Item { Text = "Taskleisteneinstellungen", Glyph = "\uE713", Click = () => Start("ms-settings:taskbar") },
+            new MenuPopup.Item { Text = L.T("Taskleisteneinstellungen", "Taskbar settings"), Glyph = "\uE713", Click = () => Start("ms-settings:taskbar") },
             MenuPopup.Item.Sep(),
-            new MenuPopup.Item { Text = "SplitDesk-Einstellungen", Icon = SplitDeskIcon(), Click = () => SettingsRequested?.Invoke() },
-            new MenuPopup.Item { Text = "Windows-Taskleiste verwenden", Glyph = "\uE7C4", Click = () => UseWindowsTaskbarRequested?.Invoke() },
+            new MenuPopup.Item { Text = L.T("SplitDesk-Einstellungen", "SplitDesk settings"), Icon = SplitDeskIcon(), Click = () => SettingsRequested?.Invoke() },
+            new MenuPopup.Item { Text = L.T("Windows-Taskleiste verwenden", "Use Windows taskbar"), Glyph = "\uE7C4", Click = () => UseWindowsTaskbarRequested?.Invoke() },
         });
     }
 
@@ -939,7 +982,7 @@ internal sealed class SplitTaskbar : Form
 
         if (g.Windows.Count > 0)
         {
-            items.Add(MenuPopup.Item.Head(g.Windows.Count > 1 ? "Geöffnete Fenster" : "Geöffnetes Fenster"));
+            items.Add(MenuPopup.Item.Head(g.Windows.Count > 1 ? L.T("Geöffnete Fenster", "Open windows") : L.T("Geöffnetes Fenster", "Open window")));
             foreach (var h in g.Windows.Take(10))
             {
                 var hwnd = h;
@@ -950,7 +993,7 @@ internal sealed class SplitTaskbar : Form
 
         items.Add(new MenuPopup.Item
         {
-            Text = string.IsNullOrWhiteSpace(g.Name) ? "Neu öffnen" : g.Name,
+            Text = string.IsNullOrWhiteSpace(g.Name) ? L.T("Neu öffnen", "Open new") : g.Name,
             Icon = g.Icon,
             Glyph = "\uE737",
             Bold = false,
@@ -958,9 +1001,9 @@ internal sealed class SplitTaskbar : Form
         });
 
         if (g.Pin != null)
-            items.Add(new MenuPopup.Item { Text = "Von Taskleiste lösen", Glyph = "\uE77A", Click = () => Unpin(g) });
+            items.Add(new MenuPopup.Item { Text = L.T("Von Taskleiste lösen", "Unpin from taskbar"), Glyph = "\uE77A", Click = () => Unpin(g) });
         else if (g.ExePath != null || g.Aumid != null)
-            items.Add(new MenuPopup.Item { Text = "An Taskleiste anheften", Glyph = "\uE718", Click = () => PinGroup(g) });
+            items.Add(new MenuPopup.Item { Text = L.T("An Taskleiste anheften", "Pin to taskbar"), Glyph = "\uE718", Click = () => PinGroup(g) });
 
         if (g.Windows.Count > 0)
         {
@@ -968,12 +1011,12 @@ internal sealed class SplitTaskbar : Form
             if (target == IntPtr.Zero) target = g.Windows[0];
             var windows = g.Windows.ToList();
             items.Add(MenuPopup.Item.Sep());
-            items.Add(new MenuPopup.Item { Text = "Links andocken", Glyph = "\uE72B", Click = () => DockRequested?.Invoke(target, true) });
-            items.Add(new MenuPopup.Item { Text = "Rechts andocken", Glyph = "\uE72A", Click = () => DockRequested?.Invoke(target, false) });
+            items.Add(new MenuPopup.Item { Text = L.T("Links andocken", "Dock left"), Glyph = "\uE72B", Click = () => DockRequested?.Invoke(target, true) });
+            items.Add(new MenuPopup.Item { Text = L.T("Rechts andocken", "Dock right"), Glyph = "\uE72A", Click = () => DockRequested?.Invoke(target, false) });
             items.Add(MenuPopup.Item.Sep());
             items.Add(new MenuPopup.Item
             {
-                Text = windows.Count > 1 ? "Alle Fenster schließen" : "Fenster schließen",
+                Text = windows.Count > 1 ? L.T("Alle Fenster schließen", "Close all windows") : L.T("Fenster schließen", "Close window"),
                 Glyph = "\uE711",
                 Click = () =>
                 {

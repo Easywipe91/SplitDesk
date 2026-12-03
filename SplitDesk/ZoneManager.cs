@@ -115,7 +115,7 @@ internal sealed class ZoneManager : IDisposable
             // Normale Lage merken, damit wir später wissen, auf welche Hälfte das Vollbild gehört
             if (r.Width > 0 && r.Width < lay.Monitor.Width)
                 _lastSide[h] = Win.Center(r).X < lay.SplitX;
-            if (!_fullFix.ContainsKey(h) && _halfFull.TryGetValue(h, out var side) && r != lay.WorkFor(side))
+            if (!_fullFix.ContainsKey(h) && _halfFull.TryGetValue(h, out var side) && r != FullZone(h, side))
                 _halfFull.Remove(h); // Vollbild verlassen
             return false;
         }
@@ -140,6 +140,7 @@ internal sealed class ZoneManager : IDisposable
     /// </summary>
     private async Task KeepOnHalf(IntPtr h, bool left)
     {
+        bool retry = false;
         try
         {
             int stable = 0;
@@ -147,7 +148,7 @@ internal sealed class ZoneManager : IDisposable
             {
                 if (!Native.IsWindow(h) || !_halfFull.ContainsKey(h)) return;
                 var lay = _layout();
-                var zone = lay.WorkFor(left); // Hälfte über der Taskleiste
+                var zone = FullZone(h, left); // Hälfte über der Taskleiste (oder volle Höhe)
                 var r = Win.Rect(h);
                 if (r == zone)
                 {
@@ -166,11 +167,29 @@ internal sealed class ZoneManager : IDisposable
                 }
                 await Task.Delay(50);
             }
-            if (stable < 6) Log.Write($"Vollbild: {Win.ExeName(h)} wehrt sich gegen die Hälfte");
+            if (stable < 6)
+            {
+                var exe = Win.ExeName(h);
+                if (!NeedsFullHeight(exe) && exe.Length > 0 && Native.IsWindow(h) && _halfFull.ContainsKey(h))
+                {
+                    // Kampf erkannt (z. B. Edge): ab jetzt für dieses Programm die volle Höhe nutzen
+                    Log.Write($"Vollbild: {exe} wehrt sich – nutze ab jetzt die volle Höhe");
+                    var cfg = _cfg();
+                    cfg.FullHeightFullscreen.Add(exe);
+                    cfg.Save();
+                    retry = true;
+                }
+                else Log.Write($"Vollbild: {exe} wehrt sich gegen die Hälfte");
+            }
         }
         finally
         {
             _fullFix.Remove(h);
+        }
+        if (retry)
+        {
+            _fullFix[h] = DateTime.UtcNow;
+            await KeepOnHalf(h, left);
         }
     }
 
@@ -199,8 +218,18 @@ internal sealed class ZoneManager : IDisposable
     {
         if (!_halfFull.TryGetValue(h, out var left)) return false;
         var lay = _layout();
-        return Win.Rect(h) == lay.WorkFor(left);
+        return Win.Rect(h) == FullZone(h, left);
     }
+
+    /// <summary>Ziel für Vollbild auf einer Hälfte: über der Leiste, oder volle Höhe für Programme, die sich sonst wehren.</summary>
+    private Rectangle FullZone(IntPtr h, bool left)
+    {
+        var lay = _layout();
+        return NeedsFullHeight(Win.ExeName(h)) ? (left ? lay.LeftZone : lay.RightZone) : lay.WorkFor(left);
+    }
+
+    private bool NeedsFullHeight(string exe) =>
+        _cfg().FullHeightFullscreen.Any(e => AppConfig.Normalize(e) == AppConfig.Normalize(exe));
 
     private async Task HandleNativeMaximize(IntPtr h)
     {
@@ -217,6 +246,7 @@ internal sealed class ZoneManager : IDisposable
                 && Win.Near(normal, Inflate(zone), Tolerance * 2))
             {
                 Undock(h, orig);
+                Forget(h);
                 return;
             }
 
@@ -225,6 +255,7 @@ internal sealed class ZoneManager : IDisposable
                 ? drop.zone
                 : _layout().WorkFor(Win.Center(normal));
             Dock(h, target, normal);
+            Remember(h);
         }
         finally
         {
@@ -291,6 +322,7 @@ internal sealed class ZoneManager : IDisposable
             {
                 bool toLeft = key == Keys.Left;
                 if (toLeft != onLeft || slot == null) DockSlot(h, toLeft, slot?.kind ?? SlotKind.Full, assist: false);
+                Remember(h);
             }
             return;
         }
@@ -324,11 +356,13 @@ internal sealed class ZoneManager : IDisposable
                 else Native.ShowWindow(h, Native.SW_MINIMIZE);
                 break;
         }
+        if (key != Keys.Down) Remember(h);
     }
 
     /// <summary>Zur ursprünglichen Größe/Position zurück (falls bekannt).</summary>
     private void RestoreOrigin(IntPtr h)
     {
+        Forget(h);
         if (_original.TryGetValue(h, out var orig)) Undock(h, orig);
         else
         {
@@ -436,6 +470,7 @@ internal sealed class ZoneManager : IDisposable
         }
         else
         {
+            if (_slotOf.ContainsKey(h)) Forget(h); // aus dem Platz herausgezogen
             _ = CorrectWindowsSnap(h);
         }
     }
@@ -446,6 +481,7 @@ internal sealed class ZoneManager : IDisposable
         if (!Native.IsWindow(h) || _busy.Contains(h)) return;
         if (Native.IsZoomed(h)) return; // Maximieren-Abfang übernimmt mit dem gemerkten Ziel
         Dock(h, zone);
+        Remember(h);
         if (_slotOf.TryGetValue(h, out var slot) && slot.kind != SlotKind.Full)
             _ = OfferSnapAssist(h, slot.left, slot.kind);
     }
@@ -476,14 +512,48 @@ internal sealed class ZoneManager : IDisposable
         if (target is { } t && !Win.Near(r, t, 4)) Dock(h, t);
     }
 
-    // ---------------- Programme immer auf einer Hälfte ----------------
+    // ---------------- Programme immer auf einer Hälfte / am gemerkten Platz ----------------
+
+    /// <summary>Platz für ein Programm: feste Regel, sonst (falls aktiv) der zuletzt genutzte Platz.</summary>
+    private (bool left, SlotKind kind)? TargetFor(string exe, bool includeRemembered = true)
+    {
+        var cfg = _cfg();
+        if (cfg.FindRule(exe) is { } rule) return (rule.OnLeft, rule.Kind);
+        if (includeRemembered && cfg.RememberPlaces && exe.Length > 0
+            && cfg.LastPlaces.TryGetValue(AppConfig.Normalize(exe), out var place))
+            return AppConfig.ParsePlace(place);
+        return null;
+    }
+
+    /// <summary>Nach einer Aktion des Nutzers: Platz für das Programm merken.</summary>
+    private void Remember(IntPtr h)
+    {
+        var cfg = _cfg();
+        if (!cfg.RememberPlaces || !_slotOf.TryGetValue(h, out var slot)) return;
+        var exe = Win.ExeName(h);
+        if (exe.Length == 0 || cfg.FindRule(exe) != null) return; // feste Regel geht vor
+        var key = AppConfig.Normalize(exe);
+        var place = AppConfig.PlaceKey(slot.left, slot.kind);
+        if (cfg.LastPlaces.TryGetValue(key, out var old) && old == place) return;
+        cfg.LastPlaces[key] = place;
+        cfg.Save();
+    }
+
+    /// <summary>Nutzer hat das Fenster bewusst gelöst → beim nächsten Öffnen nicht andocken.</summary>
+    private void Forget(IntPtr h)
+    {
+        var cfg = _cfg();
+        if (cfg.LastPlaces.Remove(AppConfig.Normalize(Win.ExeName(h)))) cfg.Save();
+    }
 
     private void OnShow(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
     {
         if (idObject != Native.OBJID_WINDOW || idChild != 0 || h == IntPtr.Zero) return;
-        if (_cfg().AppRules.Count == 0 || _ruleDone.Contains(h)) return;
+        if (_ruleDone.Contains(h)) return;
+        var cfg = _cfg();
+        if (cfg.AppRules.Count == 0 && (!cfg.RememberPlaces || cfg.LastPlaces.Count == 0)) return;
         if (Native.GetAncestor(h, Native.GA_ROOT) != h) return;
-        if (_cfg().FindRule(Win.ExeName(h)) == null) return;
+        if (TargetFor(Win.ExeName(h)) == null) return;
         _ = ApplyRuleSoon(h);
     }
 
@@ -494,9 +564,9 @@ internal sealed class ZoneManager : IDisposable
         {
             await Task.Delay(delay);
             if (!Native.IsWindow(h)) return;
-            var rule = _cfg().FindRule(Win.ExeName(h));
-            if (rule == null || !Win.IsAppWindow(h) || !IsEligible(h)) continue;
-            var zone = _layout().WorkFor(rule.OnLeft);
+            var target = TargetFor(Win.ExeName(h));
+            if (target is not { } t || !Win.IsAppWindow(h) || !IsEligible(h)) continue;
+            var zone = _layout().Slot(t.left, t.kind);
             if (IsDocked(h) && _zoneOf.TryGetValue(h, out var z) && z == zone) continue;
             if (Native.IsIconic(h)) continue;
             Dock(h, zone);
@@ -507,10 +577,10 @@ internal sealed class ZoneManager : IDisposable
     /// <summary>
     /// Regeln auf bereits offene Fenster anwenden (beim Start bzw. wenn eine Regel neu/geändert ist).
     /// </summary>
-    public void ApplyRules(string? onlyExe = null)
+    public void ApplyRules(string? onlyExe = null, bool includeRemembered = false)
     {
         var cfg = _cfg();
-        if (cfg.AppRules.Count == 0) return;
+        if (cfg.AppRules.Count == 0 && !includeRemembered) return;
         var list = new List<IntPtr>();
         Native.EnumWindows((h, _) =>
         {
@@ -522,9 +592,9 @@ internal sealed class ZoneManager : IDisposable
         {
             var exe = Win.ExeName(h);
             if (onlyExe != null && AppConfig.Normalize(exe) != AppConfig.Normalize(onlyExe)) continue;
-            var rule = cfg.FindRule(exe);
-            if (rule == null || !IsEligible(h)) continue;
-            Dock(h, _layout().WorkFor(rule.OnLeft));
+            var target = TargetFor(exe, includeRemembered);
+            if (target is not { } t || !IsEligible(h)) continue;
+            Dock(h, _layout().Slot(t.left, t.kind));
             _ruleDone.Add(h);
         }
     }
@@ -648,6 +718,7 @@ internal sealed class ZoneManager : IDisposable
         _assist.ShowIn(area, candidates, picked =>
         {
             DockSlot(picked, left, other, assist: false);
+            Remember(picked);
             Native.SetForegroundWindow(picked);
         }, Scale);
     }
@@ -684,6 +755,7 @@ internal sealed class ZoneManager : IDisposable
         if (!IsEligible(h)) return;
         if (Native.IsIconic(h)) Native.ShowWindow(h, Native.SW_RESTORE);
         Dock(h, _layout().WorkFor(left));
+        Remember(h);
     }
 
     public void ToggleForeground()
@@ -691,16 +763,25 @@ internal sealed class ZoneManager : IDisposable
         var h = ForegroundCandidate();
         if (h == IntPtr.Zero) return;
         if (IsDocked(h) && _original.TryGetValue(h, out var orig))
+        {
             Undock(h, orig);
+            Forget(h);
+        }
         else
+        {
             Dock(h, _layout().WorkFor(Win.Center(Win.VisibleRect(h))));
+            Remember(h);
+        }
     }
 
     public void RestoreForeground()
     {
         var h = ForegroundCandidate();
         if (h != IntPtr.Zero && _original.TryGetValue(h, out var orig))
+        {
             Undock(h, orig);
+            Forget(h);
+        }
     }
 
     /// <summary>Beim Start bereits maximierte Fenster auf ihre Hälfte legen.</summary>

@@ -8,7 +8,7 @@ internal sealed class WhatsNewForm : Form
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "SplitDesk – Was ist neu";
+        Text = L.T("SplitDesk – Was ist neu", "SplitDesk – What's new");
         Icon = AppIcon.Get();
         Font = new Font("Segoe UI", 9f);
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -20,7 +20,7 @@ internal sealed class WhatsNewForm : Form
 
         var title = new Label
         {
-            Text = $"SplitDesk wurde auf Version {version} aktualisiert.",
+            Text = L.T($"SplitDesk wurde auf Version {version} aktualisiert.", $"SplitDesk was updated to version {version}."),
             Font = new Font("Segoe UI", 11f, FontStyle.Bold),
             AutoSize = true,
             Location = new Point(14, 12),

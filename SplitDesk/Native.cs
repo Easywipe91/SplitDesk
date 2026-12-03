@@ -48,6 +48,7 @@ internal static class Native
 
     // AppBar
     public const uint ABM_GETSTATE = 0x4;
+    public const uint ABM_GETTASKBARPOS = 0x5;
     public const uint ABM_SETSTATE = 0xA;
     public const int ABS_AUTOHIDE = 0x1;
     public const int ABS_ALWAYSONTOP = 0x2;

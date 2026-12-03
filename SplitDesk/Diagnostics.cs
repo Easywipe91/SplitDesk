@@ -47,7 +47,11 @@ internal static class Diagnostics
         try
         {
             using var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
-            sb.AppendLine($"Windows: {k?.GetValue("ProductName")} {k?.GetValue("DisplayVersion")} " +
+            // Windows 11 meldet in ProductName weiterhin "Windows 10" – an der Build-Nummer erkennen
+            var product = k?.GetValue("ProductName")?.ToString() ?? "Windows";
+            if (int.TryParse(k?.GetValue("CurrentBuild")?.ToString(), out int build) && build >= 22000)
+                product = product.Replace("Windows 10", "Windows 11");
+            sb.AppendLine($"Windows: {product} {k?.GetValue("DisplayVersion")} " +
                           $"(Build {k?.GetValue("CurrentBuild")}.{k?.GetValue("UBR")})");
         }
         catch { sb.AppendLine($"Windows: {Environment.OSVersion}"); }
