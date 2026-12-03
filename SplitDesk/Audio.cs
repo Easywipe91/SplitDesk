@@ -12,48 +12,93 @@ internal static class Audio
 
     private static Guid _ctx = Guid.NewGuid();
 
+    // Windows meldet Änderungen selbst (Lautstärke, Stumm, anderes Standardgerät) –
+    // dadurch muss nicht ständig nachgefragt werden. Alles hier läuft auf dem UI-Thread,
+    // nur die Rückrufe kommen von Windows-Threads und setzen lediglich Felder.
+    private static IMMDeviceEnumerator? _enum;
+    private static IAudioEndpointVolume? _vol;
+    private static readonly VolumeCallback _volCb = new();
+    private static readonly DeviceCallback _devCb = new();
+    private static bool _started, _deviceRegistered;
+    private static volatile bool _reattach = true;
+    private static float _level;
+    private static bool _muted, _hasDevice;
+
+    /// <summary>Lautstärke/Stumm/Gerät hat sich geändert (Aufruf aus beliebigem Thread).</summary>
+    public static event Action? Changed;
+
     private static IMMDeviceEnumerator? Enumerator()
     {
-        try { return (IMMDeviceEnumerator)new MMDeviceEnumeratorCom(); }
-        catch { return null; }
+        if (_enum != null) return _enum;
+        try { _enum = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom(); }
+        catch { _enum = null; }
+        return _enum;
     }
 
-    private static IAudioEndpointVolume? DefaultVolume()
+    /// <summary>Am Standard-Ausgabegerät anmelden (beim ersten Zugriff und nach einem Gerätewechsel).</summary>
+    private static void Attach()
     {
+        _reattach = false;
         try
         {
+            if (_vol != null)
+            {
+                try { _vol.UnregisterControlChangeNotify(_volCb); } catch { }
+                _vol = null;
+            }
             var en = Enumerator();
-            if (en == null || en.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out var dev) != 0 || dev == null)
-                return null;
+            if (en == null) { _hasDevice = false; return; }
+            if (!_deviceRegistered)
+                _deviceRegistered = en.RegisterEndpointNotificationCallback(_devCb) == 0;
+
+            if (en.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out var dev) != 0 || dev == null)
+            {
+                _hasDevice = false;
+                return;
+            }
             var iid = typeof(IAudioEndpointVolume).GUID;
-            if (dev.Activate(ref iid, 23 /*CLSCTX_ALL*/, IntPtr.Zero, out var obj) != 0) return null;
-            return obj as IAudioEndpointVolume;
+            if (dev.Activate(ref iid, 23 /*CLSCTX_ALL*/, IntPtr.Zero, out var obj) != 0 || obj is not IAudioEndpointVolume v)
+            {
+                _hasDevice = false;
+                return;
+            }
+            _vol = v;
+            v.GetMasterVolumeLevelScalar(out _level);
+            v.GetMute(out _muted);
+            _hasDevice = true;
+            v.RegisterControlChangeNotify(_volCb);
         }
-        catch { return null; }
+        catch (Exception ex)
+        {
+            _hasDevice = false;
+            Log.Write("Lautstärke: " + ex.Message);
+        }
     }
 
-    /// <summary>Lautstärke 0…1 und Stumm; null wenn kein Ausgabegerät.</summary>
+    private static IAudioEndpointVolume? Vol()
+    {
+        if (!_started || _reattach) { _started = true; Attach(); }
+        return _vol;
+    }
+
+    /// <summary>Lautstärke 0…1 und Stumm; null wenn kein Ausgabegerät. Billig – liest nur den gemerkten Stand.</summary>
     public static (float level, bool muted)? Get()
     {
-        try
-        {
-            var v = DefaultVolume();
-            if (v == null) return null;
-            v.GetMasterVolumeLevelScalar(out float level);
-            v.GetMute(out bool muted);
-            return (level, muted);
-        }
-        catch { return null; }
+        Vol();
+        return _hasDevice ? (_level, _muted) : null;
     }
 
     public static void SetLevel(float level)
     {
         try
         {
-            var v = DefaultVolume();
+            var v = Vol();
             if (v == null) return;
-            v.SetMasterVolumeLevelScalar(Math.Clamp(level, 0f, 1f), ref _ctx);
+            level = Math.Clamp(level, 0f, 1f);
+            v.SetMasterVolumeLevelScalar(level, ref _ctx);
             if (level > 0) v.SetMute(false, ref _ctx);
+            _level = level;
+            if (level > 0) _muted = false;
         }
         catch { }
     }
@@ -62,12 +107,47 @@ internal static class Audio
     {
         try
         {
-            var v = DefaultVolume();
+            var v = Vol();
             if (v == null) return;
-            v.GetMute(out bool m);
-            v.SetMute(!m, ref _ctx);
+            _muted = !_muted;
+            v.SetMute(_muted, ref _ctx);
         }
         catch { }
+    }
+
+    [ComVisible(true)]
+    private sealed class VolumeCallback : IAudioEndpointVolumeCallback
+    {
+        public int OnNotify(IntPtr data)
+        {
+            try
+            {
+                // AUDIO_VOLUME_NOTIFICATION_DATA: Guid (16), BOOL bMuted (4), float fMasterVolume (4)
+                _muted = Marshal.ReadInt32(data, 16) != 0;
+                _level = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(data, 20));
+                Changed?.Invoke();
+            }
+            catch { }
+            return 0;
+        }
+    }
+
+    [ComVisible(true)]
+    private sealed class DeviceCallback : IMMNotificationClient
+    {
+        public int OnDeviceStateChanged(string id, int state) => Flag();
+        public int OnDeviceAdded(string id) => 0;
+        public int OnDeviceRemoved(string id) => Flag();
+        public int OnDefaultDeviceChanged(EDataFlow flow, ERole role, string? id) =>
+            flow == EDataFlow.Render && role == ERole.Multimedia ? Flag() : 0;
+        public int OnPropertyValueChanged(string id, PropertyKey key) => 0;
+
+        private static int Flag()
+        {
+            _reattach = true; // neu anmelden passiert beim nächsten Zugriff auf dem UI-Thread
+            Changed?.Invoke();
+            return 0;
+        }
     }
 
     /// <summary>Mausrad über dem Lautsprecher: in 2-%-Schritten wie bei Windows.</summary>
@@ -169,8 +249,8 @@ internal static class Audio
         [PreserveSig] int EnumAudioEndpoints(EDataFlow flow, int stateMask, out IMMDeviceCollection? devices);
         [PreserveSig] int GetDefaultAudioEndpoint(EDataFlow flow, ERole role, out IMMDevice? device);
         [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice? device);
-        [PreserveSig] int RegisterEndpointNotificationCallback(IntPtr client);
-        [PreserveSig] int UnregisterEndpointNotificationCallback(IntPtr client);
+        [PreserveSig] int RegisterEndpointNotificationCallback(IMMNotificationClient client);
+        [PreserveSig] int UnregisterEndpointNotificationCallback(IMMNotificationClient client);
     }
 
     [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -203,8 +283,8 @@ internal static class Audio
     [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioEndpointVolume
     {
-        [PreserveSig] int RegisterControlChangeNotify(IntPtr notify);
-        [PreserveSig] int UnregisterControlChangeNotify(IntPtr notify);
+        [PreserveSig] int RegisterControlChangeNotify(IAudioEndpointVolumeCallback notify);
+        [PreserveSig] int UnregisterControlChangeNotify(IAudioEndpointVolumeCallback notify);
         [PreserveSig] int GetChannelCount(out uint count);
         [PreserveSig] int SetMasterVolumeLevel(float levelDb, ref Guid ctx);
         [PreserveSig] int SetMasterVolumeLevelScalar(float level, ref Guid ctx);
@@ -216,6 +296,22 @@ internal static class Audio
         [PreserveSig] int GetChannelVolumeLevelScalar(uint channel, out float level);
         [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid ctx);
         [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    }
+
+    [ComImport, Guid("657804FA-D6AD-4496-8A60-352752AF4F89"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioEndpointVolumeCallback
+    {
+        [PreserveSig] int OnNotify(IntPtr data);
+    }
+
+    [ComImport, Guid("7991EEC9-7E89-4D85-8390-6C703CEC60C0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMMNotificationClient
+    {
+        [PreserveSig] int OnDeviceStateChanged([MarshalAs(UnmanagedType.LPWStr)] string id, int state);
+        [PreserveSig] int OnDeviceAdded([MarshalAs(UnmanagedType.LPWStr)] string id);
+        [PreserveSig] int OnDeviceRemoved([MarshalAs(UnmanagedType.LPWStr)] string id);
+        [PreserveSig] int OnDefaultDeviceChanged(EDataFlow flow, ERole role, [MarshalAs(UnmanagedType.LPWStr)] string? id);
+        [PreserveSig] int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string id, PropertyKey key);
     }
 
     /// <summary>Undokumentiert, aber seit Windows 7 stabil – damit wechseln auch die Windows-Soundeinstellungen das Gerät.</summary>

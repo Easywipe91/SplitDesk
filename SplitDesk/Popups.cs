@@ -53,7 +53,7 @@ internal abstract class AcrylicPopup : Form
         GlyphFont.Dispose();
         var textFamily = Fx.FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
         TextFont = new Font(textFamily, 12f * s, GraphicsUnit.Pixel);
-        GlyphFont = new Font(GlyphFamily, 10f * s, GraphicsUnit.Pixel);
+        GlyphFont = new Font(GlyphFamily, MathF.Round(10f * s), GraphicsUnit.Pixel);
     }
 
     protected int R(float v) => (int)Math.Round(v * S);
@@ -76,7 +76,7 @@ internal abstract class AcrylicPopup : Form
             g.CompositingMode = CompositingMode.SourceOver;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.PixelOffsetMode = PixelOffsetMode.None; // ganze Pixel – Symbole bleiben scharf
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             Fx.DrawRound(g, Color.FromArgb(36, 255, 255, 255), new RectangleF(0.5f, 0.5f, size.Width - 1, size.Height - 1), R(8));
             PaintContent(g);
@@ -454,7 +454,7 @@ internal sealed class MenuPopup : AcrylicPopup
         _itemFont = new Font(TextFamily, 14f * s, GraphicsUnit.Pixel);
         _bold = new Font(TextFamily, 14f * s, FontStyle.Bold, GraphicsUnit.Pixel);
         _small = new Font(TextFamily, 12f * s, GraphicsUnit.Pixel);
-        _glyph = new Font(GlyphFamily2, 16f * s, GraphicsUnit.Pixel);
+        _glyph = new Font(GlyphFamily2, MathF.Round(16f * s), GraphicsUnit.Pixel);
 
         _items.Clear();
         _items.AddRange(items);

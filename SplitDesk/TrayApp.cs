@@ -145,6 +145,13 @@ internal sealed class TrayApp : ApplicationContext
             (_, _) => { try { _bar.BeginInvoke(new Action(ExitThread)); } catch { } },
             null, -1, true);
 
+        // Lautstärke: Windows meldet Änderungen (aus einem eigenen Thread) → Symbole auf dem UI-Thread anpassen
+        Audio.Changed += () =>
+        {
+            try { _bar.BeginInvoke(new Action(() => { foreach (var bar in Bars) bar.UpdateVolume(); })); } catch { }
+        };
+        foreach (var bar in Bars) bar.UpdateVolume();
+
         Notes.CountChanged += () =>
         {
             foreach (var bar in Bars) bar.NotesChanged();

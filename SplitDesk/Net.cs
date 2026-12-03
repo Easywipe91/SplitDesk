@@ -1,0 +1,69 @@
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+
+namespace SplitDesk;
+
+/// <summary>Aktuelle Netzwerkverbindung (für das Flyout über der Leiste).</summary>
+internal static class Net
+{
+    public sealed record Info(string Name, bool Wlan, bool Internet, long SpeedBps, string Ip, string NicId);
+
+    public static Info? Current()
+    {
+        try
+        {
+            string name = "", nicId = "";
+            bool wlan = false, internet = false;
+            try
+            {
+                var profile = Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile();
+                if (profile != null)
+                {
+                    name = profile.ProfileName ?? "";
+                    wlan = profile.IsWlanConnectionProfile;
+                    internet = profile.GetNetworkConnectivityLevel() ==
+                               Windows.Networking.Connectivity.NetworkConnectivityLevel.InternetAccess;
+                    nicId = profile.NetworkAdapter?.NetworkAdapterId.ToString("B") ?? "";
+                }
+            }
+            catch { }
+
+            var nics = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up
+                            && n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel))
+                .ToList();
+            var nic = nics.FirstOrDefault(n => n.Id.Equals(nicId, StringComparison.OrdinalIgnoreCase))
+                      ?? nics.FirstOrDefault(n => n.GetIPProperties().GatewayAddresses.Any(g =>
+                             g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(System.Net.IPAddress.Any)));
+            if (nic == null) return name.Length > 0 ? new Info(name, wlan, internet, 0, "", "") : null;
+
+            if (name.Length == 0) name = nic.Name;
+            if (nicId.Length == 0) wlan = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
+            var ip = nic.GetIPProperties().UnicastAddresses
+                .FirstOrDefault(a => a.Address.AddressFamily == AddressFamily.InterNetwork)?.Address.ToString() ?? "";
+            return new Info(name, wlan, internet, nic.Speed, ip, nic.Id);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Empfangene/gesendete Bytes seit Start des Adapters.</summary>
+    public static (long rx, long tx)? Bytes(string nicId)
+    {
+        try
+        {
+            var nic = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Id == nicId);
+            if (nic == null) return null;
+            var st = nic.GetIPStatistics();
+            return (st.BytesReceived, st.BytesSent);
+        }
+        catch { return null; }
+    }
+
+    public static string Speed(long bps) =>
+        bps >= 1_000_000_000 ? $"{bps / 1_000_000_000.0:0.#} Gbit/s" :
+        bps >= 1_000_000 ? $"{bps / 1_000_000} Mbit/s" : bps > 0 ? $"{bps / 1000} kbit/s" : "";
+
+    public static string Rate(double bytesPerSec) =>
+        bytesPerSec >= 1_000_000 ? $"{bytesPerSec / 1_000_000:0.0} MB/s" :
+        bytesPerSec >= 1_000 ? $"{bytesPerSec / 1_000:0} KB/s" : $"{bytesPerSec:0} B/s";
+}

@@ -56,7 +56,7 @@ internal abstract class BarFlyout : AcrylicPopup
         Big.Dispose();
         Glyph16.Dispose();
         Big = new Font(TextFamily, 14f * s, GraphicsUnit.Pixel);
-        Glyph16 = new Font(GlyphFamily, 16f * s, GraphicsUnit.Pixel);
+        Glyph16 = new Font(GlyphFamily, MathF.Round(16f * s), GraphicsUnit.Pixel);
     }
 
     public void CloseFlyout()
@@ -88,10 +88,16 @@ internal abstract class BarFlyout : AcrylicPopup
     }
 }
 
-/// <summary>Lautstärke + Ausgabegerät (z. B. Lautsprecher ↔ Audio-Interface) direkt über der Leiste.</summary>
+/// <summary>Netzwerk + Lautstärke + Ausgabegerät (z. B. Lautsprecher ↔ Audio-Interface) direkt über der Leiste.</summary>
 internal sealed class SoundFlyout : BarFlyout
 {
-    private Rectangle _mute, _track, _settings, _quick;
+    private Rectangle _mute, _track, _settings, _quick, _netRow, _netGear;
+    private int _volHeadY;
+    private Net.Info? _net;
+    private (long rx, long tx)? _lastBytes;
+    private DateTime _lastBytesAt;
+    private string _rate = "";
+    private int _pollCount;
     private readonly List<(Audio.Device dev, Rectangle rect)> _devices = new();
     private (float level, bool muted)? _state;
     private readonly System.Windows.Forms.Timer _poll = new() { Interval = 300 };
@@ -102,6 +108,7 @@ internal sealed class SoundFlyout : BarFlyout
     {
         _poll.Tick += (_, _) =>
         {
+            if (++_pollCount % 3 == 0) UpdateRate();
             if (_dragging) return;
             var s = Audio.Get();
             if (s != _state) { _state = s; Invalidate(); }
@@ -113,8 +120,20 @@ internal sealed class SoundFlyout : BarFlyout
         ScaleFonts(s);
         _state = Audio.Get();
         var devices = Audio.Outputs();
+        _net = Net.Current();
+        _lastBytes = null;
+        _rate = "";
+        UpdateRate();
         int w = R(360), pad = R(16), y = pad;
 
+        // Netzwerk
+        _netGear = new Rectangle(w - pad - R(32), y - R(4), R(32), R(30));
+        y += R(30);
+        _netRow = new Rectangle(pad - R(6), y, w - 2 * pad + R(12), R(64));
+        y += R(64) + R(12);
+
+        // Lautstärke
+        _volHeadY = y;
         y += R(26); // Überschrift
         _mute = new Rectangle(pad, y, R(40), R(40));
         _track = new Rectangle(pad + R(52), y + R(14), w - 2 * pad - R(52) - R(52), R(12));
@@ -140,6 +159,21 @@ internal sealed class SoundFlyout : BarFlyout
         _poll.Start();
     }
 
+    /// <summary>Aktuelle Übertragungsrate aus der Differenz der Byte-Zähler.</summary>
+    private void UpdateRate()
+    {
+        if (_net is not { NicId.Length: > 0 } net || Net.Bytes(net.NicId) is not { } b) return;
+        var now = DateTime.UtcNow;
+        if (_lastBytes is { } last)
+        {
+            double sec = Math.Max(0.1, (now - _lastBytesAt).TotalSeconds);
+            _rate = $"↓ {Net.Rate((b.rx - last.rx) / sec)}   ↑ {Net.Rate((b.tx - last.tx) / sec)}";
+            Invalidate(_netRow);
+        }
+        _lastBytes = b;
+        _lastBytesAt = now;
+    }
+
     protected override void OnClosed()
     {
         _poll.Stop();
@@ -153,7 +187,35 @@ internal sealed class SoundFlyout : BarFlyout
         var accent = Fx.AccentLight();
         int pad = R(16);
 
-        g.DrawString(L.T("Lautstärke", "Volume"), Big, white, new RectangleF(pad, pad - R(2), Width - 2 * pad, R(24)), Fx.LeftEllipsis);
+        // Netzwerk
+        g.DrawString(L.T("Netzwerk", "Network"), Big, white, new RectangleF(pad, pad - R(2), Width - 2 * pad - R(40), R(24)), Fx.LeftEllipsis);
+        if (_hover == 3) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _netGear, R(4));
+        g.DrawString("\uE713", GlyphFont, white, _netGear, Fx.Center);
+        {
+            var r = _netRow;
+            Fx.FillRound(g, Color.FromArgb(_hover == 4 ? 30 : 18, 255, 255, 255), r, R(6));
+            string glyph = _net == null ? "\uF384" : _net.Wlan ? "\uE701" : "\uE839";
+            g.DrawString(glyph, Glyph16, white, new Rectangle(r.X + R(8), r.Y, R(32), r.Height), Fx.Center);
+            int tx = r.X + R(48), tw = r.Width - R(56);
+            if (_net == null)
+            {
+                g.DrawString(L.T("Nicht verbunden", "Not connected"), TextFont, white,
+                    new RectangleF(tx, r.Y, tw, r.Height), Fx.LeftEllipsis);
+            }
+            else
+            {
+                g.DrawString(_net.Name, TextFont, white, new RectangleF(tx, r.Y + R(6), tw, R(18)), Fx.LeftEllipsis);
+                var status = (_net.Internet ? L.T("Verbunden, Internet", "Connected, internet")
+                                            : L.T("Verbunden, kein Internet", "Connected, no internet"))
+                             + (_net.SpeedBps > 0 ? " · " + Net.Speed(_net.SpeedBps) : "")
+                             + (_net.Ip.Length > 0 ? " · " + _net.Ip : "");
+                g.DrawString(status, TextFont, gray, new RectangleF(tx, r.Y + R(24), tw, R(18)), Fx.LeftEllipsis);
+                if (_rate.Length > 0)
+                    g.DrawString(_rate, TextFont, gray, new RectangleF(tx, r.Y + R(42), tw, R(18)), Fx.LeftEllipsis);
+            }
+        }
+
+        g.DrawString(L.T("Lautstärke", "Volume"), Big, white, new RectangleF(pad, _volHeadY, Width - 2 * pad, R(24)), Fx.LeftEllipsis);
 
         // Stumm-Knopf
         if (_hover == 0) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _mute, R(4));
@@ -207,6 +269,8 @@ internal sealed class SoundFlyout : BarFlyout
         if (_mute.Contains(p)) return 0;
         if (_settings.Contains(p)) return 1;
         if (_quick.Contains(p)) return 2;
+        if (_netGear.Contains(p)) return 3;
+        if (_netRow.Contains(p)) return 4;
         for (int i = 0; i < _devices.Count; i++) if (_devices[i].rect.Contains(p)) return 10 + i;
         return -1;
     }
@@ -275,6 +339,11 @@ internal sealed class SoundFlyout : BarFlyout
             case 2:
                 CloseFlyout();
                 Win.Tap(Native.VK_LWIN, (byte)'A');
+                break;
+            case 3:
+            case 4:
+                CloseFlyout();
+                Open("ms-settings:network");
                 break;
             case >= 10 when i - 10 < _devices.Count:
                 var dev = _devices[i - 10].dev;

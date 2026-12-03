@@ -170,7 +170,7 @@ internal sealed class SplitTaskbar : Form
         _clockFont.Dispose();
         _glyphFont.Dispose();
         _clockFont = new Font(_textFamily, 12f * _s, GraphicsUnit.Pixel);
-        _glyphFont = new Font(_glyphFamily, 16f * _s, GraphicsUnit.Pixel);
+        _glyphFont = new Font(_glyphFamily, MathF.Round(16f * _s), GraphicsUnit.Pixel);
         Relayout();
         Invalidate();
     }
@@ -225,13 +225,6 @@ internal sealed class SplitTaskbar : Form
 
     public void UpdateClock()
     {
-        // Lautsprecher-Symbol passend zur Lautstärke
-        var glyph = Audio.Glyph(Audio.Get());
-        if (glyph != _volumeGlyph)
-        {
-            _volumeGlyph = glyph;
-            Invalidate(_system);
-        }
         var now = DateTime.Now;
         var text = now.ToString("t") + "|" + now.ToString("d");
         if (text == _clockText) return;
@@ -501,7 +494,7 @@ internal sealed class SplitTaskbar : Form
             g.CompositingMode = CompositingMode.SourceOver;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.PixelOffsetMode = PixelOffsetMode.None; // ganze Pixel – Symbole bleiben scharf
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             Draw(g);
         }
@@ -554,7 +547,7 @@ internal sealed class SplitTaskbar : Form
         // Pfeil
         var chevHit = new Hit(Part.Chevron);
         DrawButton(g, _chevron, chevHit, _flyout.Visible);
-        using (var small = new Font(_glyphFamily, 12f * _s, GraphicsUnit.Pixel))
+        using (var small = new Font(_glyphFamily, MathF.Round(12f * _s), GraphicsUnit.Pixel))
             g.DrawString(_flyout.Visible ? "" : "", small, white, _chevron, Fx.Center);
 
         // Tray direkt in der Leiste
@@ -956,6 +949,15 @@ internal sealed class SplitTaskbar : Form
         _sound.ShowAt(RectangleToScreen(_system), Top, PopupClamp(), _s);
     }
 
+    /// <summary>Lautsprecher-Symbol passend zur Lautstärke (Windows meldet Änderungen selbst).</summary>
+    public void UpdateVolume()
+    {
+        var glyph = Audio.Glyph(Audio.Get());
+        if (glyph == _volumeGlyph) return;
+        _volumeGlyph = glyph;
+        Invalidate(_system);
+    }
+
     private int BadgeWidth() => Notes.Count > 0 ? R(24) : 0;
 
     /// <summary>Zahl der Mitteilungen geändert → Uhr-Bereich neu anordnen.</summary>
@@ -979,7 +981,7 @@ internal sealed class SplitTaskbar : Form
         if (_system.Contains(e.Location))
         {
             Audio.Step(e.Delta / 120);
-            UpdateClock();
+            UpdateVolume();
         }
     }
 
