@@ -145,6 +145,11 @@ internal sealed class TrayApp : ApplicationContext
             (_, _) => { try { _bar.BeginInvoke(new Action(ExitThread)); } catch { } },
             null, -1, true);
 
+        Notes.CountChanged += () =>
+        {
+            foreach (var bar in Bars) bar.NotesChanged();
+        };
+
         if (showSettings) ShowSettings();
 
         if (updated) ShowWhatsNew();
@@ -407,6 +412,7 @@ internal sealed class TrayApp : ApplicationContext
             _hider.Enforce();
             if (!_cfg.HideWindowsTaskbar && _tickCount % 4 == 0) CheckWorkArea();
             _games.Tick();
+            if (_cfg.HideWindowsTaskbar && _tickCount % 3 == 0) _ = Notes.RefreshCountAsync();
             foreach (var bar in Bars)
             {
                 if (!bar.Visible) continue;

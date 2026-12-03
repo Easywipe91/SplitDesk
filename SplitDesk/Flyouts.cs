@@ -31,12 +31,18 @@ internal abstract class BarFlyout : AcrylicPopup
     /// <summary>Gerade erst geschlossen (der Klick auf die Leiste soll dann nicht sofort wieder öffnen).</summary>
     public bool JustClosed => (DateTime.UtcNow - _closedAt).TotalMilliseconds < 350;
 
-    /// <summary>Rechtsbündig über dem Anker öffnen, innerhalb der Hälfte der Leiste.</summary>
-    protected void ShowAbove(Rectangle anchor, int barTop, Rectangle clamp, Size size)
+    /// <summary>Rechtsbündig über dem Anker platzieren, innerhalb der Hälfte der Leiste.</summary>
+    protected void PlaceAbove(Rectangle anchor, int barTop, Rectangle clamp, Size size)
     {
         int x = Math.Max(clamp.Left + R(12), Math.Min(anchor.Right - size.Width, clamp.Right - size.Width - R(12)));
         int y = barTop - size.Height - R(12);
         Bounds = new Rectangle(x, y, size.Width, size.Height);
+    }
+
+    /// <summary>Rechtsbündig über dem Anker öffnen, innerhalb der Hälfte der Leiste.</summary>
+    protected void ShowAbove(Rectangle anchor, int barTop, Rectangle clamp, Size size)
+    {
+        PlaceAbove(anchor, barTop, clamp, size);
         _armed = false;
         Show();
         Activate();
@@ -285,21 +291,93 @@ internal sealed class SoundFlyout : BarFlyout
     }
 }
 
-/// <summary>Datum + Monatskalender über der angeklickten Leiste.</summary>
+/// <summary>Mitteilungen + Datum + Monatskalender über der angeklickten Leiste.</summary>
 internal sealed class CalendarFlyout : BarFlyout
 {
     private DateTime _month;
-    private Rectangle _prev, _next, _title, _grid, _notify;
-    private int _hover = -1; // 0 = zurück, 1 = vor, 2 = Titel (heute), 3 = Mitteilungen
+    private Rectangle _prev, _next, _title, _grid, _notify, _clearAll, _notesHead, _notesArea;
+    private int _hover = -1; // 0 zurück, 1 vor, 2 Titel, 3 Windows-Mitteilungen, 4 alle löschen, 100+i Karte, 200+i Karte schließen
     private Font _head = new("Segoe UI", 18f, GraphicsUnit.Pixel);
+    private Font _bold = new("Segoe UI", 12f, FontStyle.Bold, GraphicsUnit.Pixel);
+    private List<Notes.Note> _notes = new();
+    private readonly List<(Rectangle card, Rectangle close)> _cards = new();
+    private bool _notesOk;
+    private int _scroll;
+    private Rectangle _anchor, _clamp;
+    private int _barTop;
+    private readonly System.Windows.Forms.Timer _poll = new() { Interval = 2000 };
 
-    public void ShowAt(Rectangle anchor, int barTop, Rectangle clamp, float s)
+    public CalendarFlyout()
+    {
+        _poll.Tick += async (_, _) =>
+        {
+            if (!Visible) return;
+            var fresh = await Notes.GetAsync();
+            if (!fresh.Select(n => n.Id).SequenceEqual(_notes.Select(n => n.Id)))
+            {
+                _notes = fresh;
+                Rebuild();
+            }
+        };
+    }
+
+    public async Task ShowAtAsync(Rectangle anchor, int barTop, Rectangle clamp, float s)
     {
         ScaleFonts(s);
         _head.Dispose();
         _head = new Font(Big.FontFamily, 18f * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        _bold.Dispose();
+        _bold = new Font(Big.FontFamily, 12f * s, FontStyle.Bold, GraphicsUnit.Pixel);
         _month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-        int w = R(340), pad = R(16), y = pad;
+        _anchor = anchor;
+        _barTop = barTop;
+        _clamp = clamp;
+        _scroll = 0;
+
+        _notesOk = await Notes.EnsureAccessAsync(ask: true);
+        _notes = _notesOk ? await Notes.GetAsync() : new List<Notes.Note>();
+
+        var size = Layout();
+        ShowAbove(anchor, barTop, clamp, size);
+        _poll.Start();
+    }
+
+    protected override void OnClosed() => _poll.Stop();
+
+    private const int MaxCards = 5;
+
+    private int VisibleCards()
+    {
+        // Platz bis zum oberen Bildschirmrand begrenzt die Zahl der Karten
+        int free = _barTop - _clamp.Top - R(12 + 16 + 34 + 40 + 340 + 50 + 34 + 16 + 40 + 24);
+        int fit = Math.Max(1, free / R(82));
+        return Math.Min(Math.Min(MaxCards, fit), _notes.Count);
+    }
+
+    private Size Layout()
+    {
+        int w = R(360), pad = R(16), y = pad;
+
+        // Mitteilungen
+        _notesHead = new Rectangle(pad, y, w - 2 * pad, R(28));
+        _clearAll = _notes.Count > 0 ? new Rectangle(w - pad - R(110), y, R(110), R(28)) : Rectangle.Empty;
+        y += R(34);
+        _cards.Clear();
+        int visible = VisibleCards();
+        _scroll = Math.Clamp(_scroll, 0, Math.Max(0, _notes.Count - visible));
+        int areaTop = y;
+        if (_notes.Count == 0)
+            y += R(40);
+        for (int i = 0; i < visible; i++)
+        {
+            var card = new Rectangle(pad, y, w - 2 * pad, R(76));
+            _cards.Add((card, new Rectangle(card.Right - R(32), card.Y + R(6), R(26), R(26))));
+            y += R(82);
+        }
+        _notesArea = new Rectangle(pad, areaTop, w - 2 * pad, Math.Max(R(40), y - areaTop));
+        y += R(10); // Trennlinie
+
+        // Kalender
         y += R(34); // heutiges Datum
         _title = new Rectangle(pad, y, w - 2 * pad - R(80), R(32));
         _prev = new Rectangle(w - pad - R(76), y, R(36), R(32));
@@ -310,19 +388,94 @@ internal sealed class CalendarFlyout : BarFlyout
         y += _grid.Height + R(8);
         _notify = new Rectangle(pad, y, w - 2 * pad, R(34));
         y += R(34) + pad;
-        ShowAbove(anchor, barTop, clamp, new Size(w, y));
+        return new Size(w, y);
+    }
+
+    private void Rebuild()
+    {
+        var size = Layout();
+        PlaceAbove(_anchor, _barTop, _clamp, size);
+        _hover = -1;
+        Invalidate();
+    }
+
+    private static string Ago(DateTimeOffset t)
+    {
+        var d = DateTimeOffset.Now - t;
+        if (d.TotalMinutes < 1) return L.T("Jetzt", "Now");
+        if (d.TotalMinutes < 60) return L.T($"vor {(int)d.TotalMinutes} Min.", $"{(int)d.TotalMinutes} min ago");
+        var local = t.ToLocalTime();
+        return local.Date == DateTime.Today ? local.ToString("t") : local.ToString("d");
     }
 
     protected override void PaintContent(Graphics g)
     {
         using var white = new SolidBrush(Color.White);
         using var gray = new SolidBrush(Color.FromArgb(150, 150, 155));
+        using var light = new SolidBrush(Color.FromArgb(205, 205, 210));
         var accent = Fx.AccentLight();
         var culture = CultureInfo.CurrentCulture;
         int pad = R(16);
 
+        // ---- Mitteilungen ----
+        g.DrawString(L.T("Mitteilungen", "Notifications"), Big, white,
+            new RectangleF(_notesHead.X, _notesHead.Y, _notesHead.Width - R(110), _notesHead.Height), Fx.LeftEllipsis);
+        if (!_clearAll.IsEmpty)
+        {
+            if (_hover == 4) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _clearAll, R(4));
+            using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+            g.DrawString(L.T("Alle löschen", "Clear all"), TextFont, light,
+                new RectangleF(_clearAll.X, _clearAll.Y, _clearAll.Width - R(8), _clearAll.Height), right);
+        }
+        if (_notes.Count == 0)
+        {
+            g.DrawString(_notesOk ? L.T("Keine neuen Mitteilungen", "No new notifications")
+                                  : L.T("Mitteilungen nicht verfügbar (Datenschutz → Benachrichtigungen)",
+                                        "Notifications not available (Privacy → Notifications)"),
+                TextFont, gray, new RectangleF(_notesArea.X, _notesArea.Y, _notesArea.Width, R(40)), Fx.Center);
+        }
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            int ni = _scroll + i;
+            if (ni >= _notes.Count) break;
+            var n = _notes[ni];
+            var (card, close) = _cards[i];
+            Fx.FillRound(g, Color.FromArgb(_hover == 100 + i || _hover == 200 + i ? 30 : 18, 255, 255, 255), card, R(6));
+            var icon = new Rectangle(card.X + R(10), card.Y + R(10), R(16), R(16));
+            if (n.Icon != null) g.DrawImage(n.Icon, icon);
+            else g.DrawString("", GlyphFont, white, icon, Fx.Center);
+            g.DrawString(n.App, TextFont, gray,
+                new RectangleF(icon.Right + R(8), card.Y + R(6), card.Width - R(130), R(24)), Fx.LeftEllipsis);
+            if (_hover == 100 + i || _hover == 200 + i)
+            {
+                if (_hover == 200 + i) Fx.FillRound(g, Color.FromArgb(30, 255, 255, 255), close, R(4));
+                g.DrawString("", GlyphFont, white, close, Fx.Center);
+            }
+            else
+            {
+                using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+                g.DrawString(Ago(n.Time), TextFont, gray,
+                    new RectangleF(card.Right - R(110), card.Y + R(6), R(100), R(24)), right);
+            }
+            g.DrawString(n.Title, _bold, white,
+                new RectangleF(card.X + R(10), card.Y + R(32), card.Width - R(20), R(20)), Fx.LeftEllipsis);
+            if (n.Body.Length > 0)
+                g.DrawString(n.Body, TextFont, light,
+                    new RectangleF(card.X + R(10), card.Y + R(51), card.Width - R(20), R(20)), Fx.LeftEllipsis);
+        }
+        if (_notes.Count > _cards.Count && _cards.Count > 0)
+        {
+            var last = _cards[^1].card;
+            g.DrawString($"{_scroll + 1}–{_scroll + _cards.Count} / {_notes.Count}", TextFont, gray,
+                new RectangleF(last.X, last.Bottom, last.Width, R(8) + R(4)), Fx.Center);
+        }
+
+        using (var pen = new Pen(Color.FromArgb(40, 255, 255, 255), Math.Max(1, R(1))))
+            g.DrawLine(pen, 0, _notesArea.Bottom + R(4), Width, _notesArea.Bottom + R(4));
+
+        // ---- Kalender ----
         g.DrawString(DateTime.Today.ToString("D", culture), Big, white,
-            new RectangleF(pad, pad, Width - 2 * pad, R(26)), Fx.LeftEllipsis);
+            new RectangleF(pad, _title.Y - R(34), Width - 2 * pad, R(26)), Fx.LeftEllipsis);
 
         if (_hover == 2) Fx.FillRound(g, Color.FromArgb(18, 255, 255, 255), _title, R(4));
         g.DrawString(_month.ToString("Y", culture), _head, white,
@@ -362,12 +515,24 @@ internal sealed class CalendarFlyout : BarFlyout
 
         Fx.FillRound(g, Color.FromArgb(_hover == 3 ? 34 : 20, 255, 255, 255), _notify, R(4));
         g.DrawString("", GlyphFont, white, new Rectangle(_notify.X + R(8), _notify.Y, R(18), _notify.Height), Fx.Center);
-        g.DrawString(L.T("Mitteilungen und Windows-Kalender", "Notifications and Windows calendar"), TextFont, white,
+        g.DrawString(L.T("Windows-Mitteilungscenter", "Windows notification center"), TextFont, white,
             new RectangleF(_notify.X + R(30), _notify.Y, _notify.Width - R(34), _notify.Height), Fx.LeftEllipsis);
     }
 
-    private int HitIndex(Point p) =>
-        _prev.Contains(p) ? 0 : _next.Contains(p) ? 1 : _title.Contains(p) ? 2 : _notify.Contains(p) ? 3 : -1;
+    private int HitIndex(Point p)
+    {
+        if (_prev.Contains(p)) return 0;
+        if (_next.Contains(p)) return 1;
+        if (_title.Contains(p)) return 2;
+        if (_notify.Contains(p)) return 3;
+        if (_clearAll.Contains(p)) return 4;
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            if (_cards[i].close.Contains(p)) return 200 + i;
+            if (_cards[i].card.Contains(p)) return 100 + i;
+        }
+        return -1;
+    }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
@@ -385,7 +550,13 @@ internal sealed class CalendarFlyout : BarFlyout
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
-        _month = _month.AddMonths(e.Delta > 0 ? -1 : 1);
+        if (_notesArea.Contains(e.Location) || _notesHead.Contains(e.Location))
+        {
+            int max = Math.Max(0, _notes.Count - _cards.Count);
+            _scroll = Math.Clamp(_scroll + (e.Delta > 0 ? -1 : 1), 0, max);
+        }
+        else
+            _month = _month.AddMonths(e.Delta > 0 ? -1 : 1);
         Invalidate();
     }
 
@@ -393,12 +564,34 @@ internal sealed class CalendarFlyout : BarFlyout
     {
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left) return;
-        switch (HitIndex(e.Location))
+        int hit = HitIndex(e.Location);
+        switch (hit)
         {
             case 0: _month = _month.AddMonths(-1); Invalidate(); break;
             case 1: _month = _month.AddMonths(1); Invalidate(); break;
             case 2: _month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); Invalidate(); break;
             case 3: CloseFlyout(); Win.Tap(Native.VK_LWIN, Native.VK_N); break;
+            case 4:
+                Notes.Clear();
+                _notes.Clear();
+                Rebuild();
+                break;
+            case >= 200 when _scroll + hit - 200 < _notes.Count:
+            {
+                var n = _notes[_scroll + hit - 200];
+                Notes.Remove(n.Id);
+                _notes.Remove(n);
+                Rebuild();
+                break;
+            }
+            case >= 100 when _scroll + hit - 100 < _notes.Count:
+            {
+                var n = _notes[_scroll + hit - 100];
+                CloseFlyout();
+                Notes.Remove(n.Id); // wie bei Windows: angeklickte Mitteilung verschwindet
+                Notes.OpenApp(n);
+                break;
+            }
         }
     }
 }

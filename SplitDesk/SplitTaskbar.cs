@@ -442,7 +442,7 @@ internal sealed class SplitTaskbar : Form
         {
             textW = (int)Math.Ceiling(parts.Max(p => g.MeasureString(p, _clockFont).Width));
         }
-        int cw = textW + R(16);
+        int cw = textW + R(16) + BadgeWidth();
         _clock = new Rectangle(x - cw, top, cw, bh);
         x = _clock.Left - R(4);
 
@@ -583,9 +583,19 @@ internal sealed class SplitTaskbar : Form
         if (parts.Length == 2)
         {
             // rechtsbündig wie bei Windows 11
-            int lh = R(16), pad = R(8);
+            int lh = R(16), pad = R(8) + BadgeWidth();
             var r1 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2 - lh, _clock.Width - pad, lh);
             var r2 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2, _clock.Width - pad, lh);
+            if (Notes.Count > 0)
+            {
+                // Zahl der Mitteilungen rechts neben der Uhr (wie Windows 11)
+                int d = R(18);
+                var c = new Rectangle(_clock.Right - R(8) - d, _clock.Y + (_clock.Height - d) / 2, d, d);
+                using var b = new SolidBrush(Color.FromArgb(70, 255, 255, 255));
+                g.FillEllipse(b, c);
+                using var f = new Font(_clockFont.FontFamily, 10f * _s, FontStyle.Bold, GraphicsUnit.Pixel);
+                g.DrawString(Notes.Count > 9 ? "9+" : Notes.Count.ToString(), f, white, c, Fx.Center);
+            }
             g.DrawString(parts[0], _clockFont, white, r1, RightAligned);
             g.DrawString(parts[1], _clockFont, white, r2, RightAligned);
         }
@@ -946,11 +956,21 @@ internal sealed class SplitTaskbar : Form
         _sound.ShowAt(RectangleToScreen(_system), Top, PopupClamp(), _s);
     }
 
+    private int BadgeWidth() => Notes.Count > 0 ? R(24) : 0;
+
+    /// <summary>Zahl der Mitteilungen geändert → Uhr-Bereich neu anordnen.</summary>
+    public void NotesChanged()
+    {
+        if (!Visible) return;
+        Relayout();
+        Invalidate();
+    }
+
     private void ToggleCalendar()
     {
         if (_calendar.Visible || _calendar.JustClosed) { _calendar.CloseFlyout(); return; }
         HidePopups();
-        _calendar.ShowAt(RectangleToScreen(_clock), Top, PopupClamp(), _s);
+        _ = _calendar.ShowAtAsync(RectangleToScreen(_clock), Top, PopupClamp(), _s);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
