@@ -118,7 +118,7 @@ internal static class Win
         var list = new List<IntPtr>();
         Native.EnumWindows((h, _) =>
         {
-            if (IsAppWindow(h)) list.Add(h);
+            if (IsAppWindow(h, includeOwn: true)) list.Add(h); // eigene Fenster (Einstellungen) gehören auch in die Leiste
             return true;
         }, IntPtr.Zero);
         _appWindows = list;
@@ -130,7 +130,7 @@ internal static class Win
     public static void InvalidateAppWindows() => _appWindowsAt = 0;
 
     /// <summary>Fenster, die in eine Taskleiste gehören (ähnlich Alt+Tab).</summary>
-    public static bool IsAppWindow(IntPtr h)
+    public static bool IsAppWindow(IntPtr h, bool includeOwn = false)
     {
         if (!Native.IsWindowVisible(h)) return false;
         long ex = ExStyle(h);
@@ -140,7 +140,7 @@ internal static class Win
         if (Native.GetWindowTextLength(h) == 0) return false;
         if (IsCloaked(h)) return false;
         if (IsShellWindow(h)) return false;
-        if (IsOwnProcess(h)) return false;
+        if (!includeOwn && IsOwnProcess(h)) return false;
         return true;
     }
 
