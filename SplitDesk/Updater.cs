@@ -13,7 +13,17 @@ internal static class Updater
     private const string LatestApi = "https://api.github.com/repos/Easywipe91/SplitDesk/releases/latest";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
-    internal sealed record Release(Version Version, string Tag, string DownloadUrl, string Notes);
+    internal sealed record Release(Version Version, string Tag, string DownloadUrl, string Notes, string? ChecksumUrl);
+
+    /// <summary>Merker für ein frisch installiertes, noch nicht bestätigtes Update.</summary>
+    private sealed class PendingUpdate
+    {
+        public string From { get; set; } = "";
+        public string To { get; set; } = "";
+        public int Starts { get; set; }
+    }
+
+    private static string PendingFile => Path.Combine(AppConfig.Dir, "update.json");
 
     public static Version Current
     {
@@ -45,15 +55,18 @@ internal static class Updater
             var tag = root.GetProperty("tag_name").GetString() ?? "";
             if (!Version.TryParse(tag.TrimStart('v', 'V'), out var version)) return null;
 
-            string? url = null;
+            string? url = null, sumUrl = null;
             foreach (var asset in root.GetProperty("assets").EnumerateArray())
             {
-                if (string.Equals(asset.GetProperty("name").GetString(), "SplitDesk.exe", StringComparison.OrdinalIgnoreCase))
+                var name = asset.GetProperty("name").GetString();
+                if (string.Equals(name, "SplitDesk.exe", StringComparison.OrdinalIgnoreCase))
                     url = asset.GetProperty("browser_download_url").GetString();
+                else if (string.Equals(name, "SplitDesk.exe.sha256", StringComparison.OrdinalIgnoreCase))
+                    sumUrl = asset.GetProperty("browser_download_url").GetString();
             }
             if (url == null) return null;
             var notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
-            return new Release(version, tag, url, notes);
+            return new Release(version, tag, url, notes, sumUrl);
         }
         catch (Exception ex)
         {
@@ -128,6 +141,25 @@ internal static class Updater
                 if (info.Length < 200_000 || fs.ReadByte() != 'M' || fs.ReadByte() != 'Z')
                     throw new InvalidDataException("Download ist keine gültige .exe");
             }
+
+            // Prüfsumme aus dem Release vergleichen (ältere Releases haben keine)
+            if (release.ChecksumUrl != null)
+            {
+                using var sumReq = new HttpRequestMessage(HttpMethod.Get, release.ChecksumUrl);
+                sumReq.Headers.UserAgent.ParseAdd("SplitDesk-Updater");
+                using var sumResp = await Http.SendAsync(sumReq);
+                sumResp.EnsureSuccessStatusCode();
+                var expected = (await sumResp.Content.ReadAsStringAsync()).Trim().Split(' ', '\t')[0];
+                string actual;
+                using (var fs = File.OpenRead(target))
+                    actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs));
+                if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Prüfsumme stimmt nicht – Download beschädigt");
+            }
+            else
+            {
+                Log.Write("Update: keine Prüfsumme im Release, nur Grundprüfung");
+            }
             return target;
         }
         catch (Exception ex)
@@ -139,7 +171,7 @@ internal static class Updater
     }
 
     /// <summary>Neue .exe einsetzen und neu starten. Danach muss sich diese Instanz beenden.</summary>
-    public static bool Install(string newExe)
+    public static bool Install(string newExe, Version newVersion)
     {
         var cur = ExePath;
         var old = cur + ".old";
@@ -148,6 +180,8 @@ internal static class Updater
             if (File.Exists(old)) File.Delete(old);
             File.Move(cur, old);          // laufende .exe darf umbenannt werden
             File.Move(newExe, cur);
+            // Merken: Update noch nicht bestätigt – stürzt die neue Version ab, geht es zurück
+            WritePending(new PendingUpdate { From = Current.ToString(3), To = newVersion.ToString(3) });
             Process.Start(new ProcessStartInfo(cur, "--background --updated") { UseShellExecute = false });
             return true;
         }
@@ -160,10 +194,99 @@ internal static class Updater
         }
     }
 
-    /// <summary>Reste vom letzten Update entfernen.</summary>
+    /// <summary>Reste vom letzten Update entfernen (erst wenn die neue Version sicher läuft).</summary>
     public static void CleanupOld()
     {
         try { File.Delete(ExePath + ".old"); } catch { }
+        try { File.Delete(ExePath + ".failed"); } catch { }
         try { File.Delete(Path.Combine(Path.GetDirectoryName(ExePath)!, "SplitDesk.new.exe")); } catch { }
+    }
+
+    // ---------------- Rückfall bei fehlerhaftem Update ----------------
+
+    private static PendingUpdate? ReadPending()
+    {
+        try
+        {
+            return File.Exists(PendingFile) ? JsonSerializer.Deserialize<PendingUpdate>(File.ReadAllText(PendingFile)) : null;
+        }
+        catch { return null; }
+    }
+
+    private static void WritePending(PendingUpdate p)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppConfig.Dir);
+            File.WriteAllText(PendingFile, JsonSerializer.Serialize(p));
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Beim Programmstart: Läuft gerade eine frisch installierte Version, die schon mehrmals gestartet
+    /// wurde, ohne sich als gesund zu melden? Dann zurückrollen. true = Rückfall läuft, sofort beenden.
+    /// </summary>
+    public static bool CheckPendingOnStartup()
+    {
+        var p = ReadPending();
+        if (p == null) return false;
+        if (p.To != Current.ToString(3))
+        {
+            try { File.Delete(PendingFile); } catch { }
+            return false;
+        }
+        p.Starts++;
+        WritePending(p);
+        return p.Starts >= 3 && RollbackIfPending();
+    }
+
+    /// <summary>Neue Version läuft stabil: Merker und alte Datei entfernen.</summary>
+    public static void ConfirmHealthy()
+    {
+        if (ReadPending() is { } p && p.To == Current.ToString(3))
+        {
+            try { File.Delete(PendingFile); } catch { }
+            Log.Write($"Update auf {p.To} läuft stabil");
+        }
+        CleanupOld();
+    }
+
+    /// <summary>
+    /// Ist ein Update unbestätigt, die vorherige Version wiederherstellen und starten.
+    /// Die fehlerhafte Version wird in den Einstellungen übersprungen.
+    /// </summary>
+    public static bool RollbackIfPending()
+    {
+        var p = ReadPending();
+        if (p == null) return false;
+        var cur = ExePath;
+        var old = cur + ".old";
+        if (!File.Exists(old))
+        {
+            try { File.Delete(PendingFile); } catch { }
+            return false;
+        }
+        try
+        {
+            var failed = cur + ".failed";
+            if (File.Exists(failed)) File.Delete(failed);
+            File.Move(cur, failed);
+            File.Move(old, cur);
+            try { File.Delete(PendingFile); } catch { }
+
+            var cfg = AppConfig.Load();
+            cfg.SkippedVersion = p.To;
+            cfg.Save();
+
+            Log.Write($"Update auf {p.To} fehlgeschlagen – zurück auf {p.From}");
+            Process.Start(new ProcessStartInfo(cur, $"--background --rolledback={p.To}") { UseShellExecute = false });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Rückfall fehlgeschlagen: " + ex.Message);
+            return false;
+        }
     }
 }

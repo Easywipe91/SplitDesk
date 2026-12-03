@@ -31,8 +31,9 @@ Funktioniert mit jedem breiten Monitor (z. B. 21:9 oder 32:9), die Aufteilung is
 
 **Sonstiges**
 - Einstellungsfenster mit allen Optionen, Autostart im Hintergrund
-- **Automatische Updates** mit „Was ist neu“-Anzeige
-- Einstellungen **sichern und laden**
+- **Automatische Updates** mit „Was ist neu“-Anzeige, Prüfsumme und automatischem Rückfall, falls eine neue Version nicht stabil läuft
+- **Absturzwächter**: stellt nach einem Fehler Taskleiste und Windows-Andocken wieder her und startet SplitDesk neu
+- Einstellungen **sichern und laden**, **Fehlerbericht** als ZIP per Klick
 
 ## Installation
 
@@ -81,7 +82,7 @@ Solange SplitDesk läuft, ist das Andocken von Windows selbst ausgeschaltet (wir
 
 ## Notfall
 
-Falls SplitDesk abstürzt und die Taskleiste oder das Windows-Andocken fehlt:
+Normalerweise erledigt das der Absturzwächter automatisch. Falls trotzdem die Taskleiste oder das Windows-Andocken fehlt:
 `Win+R` → Pfad zur `SplitDesk.exe` gefolgt von ` --restore` (oder Explorer im Task-Manager neu starten).
 
 Einstellungen und Protokoll liegen unter `%APPDATA%\SplitDesk` (`config.json`, `log.txt`).

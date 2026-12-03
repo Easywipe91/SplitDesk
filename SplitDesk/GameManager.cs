@@ -59,6 +59,11 @@ internal sealed class GameManager : IDisposable
 
     public void Tick()
     {
+        if (_cfg().Games.Count == 0)
+        {
+            UpdateForeground(); // nur Vordergrund prüfen – ohne gespeicherte Spiele keine Fensterabfrage
+            return;
+        }
         var lay = _layout();
         Native.EnumWindows((h, _) =>
         {

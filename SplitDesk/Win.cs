@@ -104,6 +104,31 @@ internal static class Win
 
     public static bool IsShellWindow(IntPtr h) => ShellClasses.Contains(ClassName(h));
 
+    private static List<IntPtr> _appWindows = new();
+    private static long _appWindowsAt;
+
+    /// <summary>
+    /// Alle Programmfenster (Z-Reihenfolge, oberstes zuerst). Kurz zwischengespeichert,
+    /// damit beide Taskleisten und andere Teile nicht jedes Mal neu alle Fenster abfragen.
+    /// </summary>
+    public static IReadOnlyList<IntPtr> AppWindows()
+    {
+        long now = Environment.TickCount64;
+        if (now - _appWindowsAt < 250) return _appWindows;
+        var list = new List<IntPtr>();
+        Native.EnumWindows((h, _) =>
+        {
+            if (IsAppWindow(h)) list.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        _appWindows = list;
+        _appWindowsAt = now;
+        return list;
+    }
+
+    /// <summary>Nach Fenster-Ereignissen: nächste Abfrage frisch holen.</summary>
+    public static void InvalidateAppWindows() => _appWindowsAt = 0;
+
     /// <summary>Fenster, die in eine Taskleiste gehören (ähnlich Alt+Tab).</summary>
     public static bool IsAppWindow(IntPtr h)
     {

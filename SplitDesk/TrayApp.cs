@@ -35,7 +35,11 @@ internal sealed class TrayApp : ApplicationContext
     private bool _updating;
     private string _updateText = $"Version {Updater.Current.ToString(3)}";
 
-    public TrayApp(bool showSettings, EventWaitHandle? showSignal, bool updated = false)
+    private readonly System.Windows.Forms.Timer _healthTimer = new() { Interval = 30_000 };
+    private int _tickCount;
+
+    public TrayApp(bool showSettings, EventWaitHandle? showSignal, bool updated = false,
+        bool recovered = false, string? rolledBack = null)
     {
         _cfg = AppConfig.Load();
 
@@ -137,6 +141,19 @@ internal sealed class TrayApp : ApplicationContext
         if (showSettings) ShowSettings();
 
         if (updated) ShowWhatsNew();
+        if (recovered)
+            Balloon("SplitDesk neu gestartet", "SplitDesk wurde nach einem Fehler automatisch neu gestartet.");
+        if (rolledBack != null)
+            Balloon("Update zurückgenommen",
+                $"Version {rolledBack} lief nicht stabil – zurück auf {Updater.Current.ToString(3)}. Sie wird übersprungen.");
+
+        // Nach 30 s ohne Probleme: Update bestätigen, alte Datei aufräumen
+        _healthTimer.Tick += (_, _) =>
+        {
+            _healthTimer.Stop();
+            Updater.ConfirmHealthy();
+        };
+        _healthTimer.Start();
 
         // Updates: 20 s nach dem Start, danach alle 6 Stunden
         _updateTimer.Interval = 20_000;
@@ -205,6 +222,11 @@ internal sealed class TrayApp : ApplicationContext
                 SetUpdateText($"Version {current.ToString(3)} – aktuell");
                 return;
             }
+            if (!manual && _cfg.SkippedVersion == release.Version.ToString(3))
+            {
+                SetUpdateText($"Version {current.ToString(3)} – {release.Version.ToString(3)} übersprungen (lief nicht stabil)");
+                return;
+            }
 
             SetUpdateText($"Lade Version {release.Version.ToString(3)} …", busy: true);
             var file = await Updater.DownloadAsync(release);
@@ -231,8 +253,9 @@ internal sealed class TrayApp : ApplicationContext
             catch { /* nicht kritisch */ }
 
             SetUpdateText($"Installiere Version {release.Version.ToString(3)} …", busy: true);
-            if (Updater.Install(file))
+            if (Updater.Install(file, release.Version))
             {
+                Guardian.MarkClean();
                 ExitThread(); // neue Version übernimmt
                 return;
             }
@@ -253,6 +276,7 @@ internal sealed class TrayApp : ApplicationContext
             _settings = new SettingsForm(() => _cfg, RunningExes);
             _settings.SettingsChanged += OnSettingsChanged;
             _settings.UpdateCheckRequested += () => _ = CheckForUpdates(manual: true);
+            _settings.ReportRequested += CreateReport;
             _settings.ImportRequested += loaded =>
             {
                 _cfg = loaded;
@@ -371,12 +395,14 @@ internal sealed class TrayApp : ApplicationContext
     {
         try
         {
+            _tickCount++;
             _hider.Enforce();
             _games.Tick();
             foreach (var bar in Bars)
             {
                 if (!bar.Visible) continue;
-                bar.RefreshWindows();
+                // Fenster-Änderungen meldet Windows sofort (Shell-Hook) – hier nur alle ~3 s als Absicherung
+                if (_tickCount % 4 == 0) bar.RefreshWindows();
                 bar.UpdateClock();
             }
             _zones.Prune();
@@ -505,7 +531,27 @@ internal sealed class TrayApp : ApplicationContext
         _noSnapshotUntil = DateTime.UtcNow.AddSeconds(3);
     }
 
-    private void OnSessionEnding(object? sender, SessionEndingEventArgs e) => Cleanup();
+    private void OnSessionEnding(object? sender, SessionEndingEventArgs e)
+    {
+        Guardian.MarkClean();
+        Cleanup();
+    }
+
+    private void CreateReport()
+    {
+        try
+        {
+            var zip = Diagnostics.CreateReport(_layout);
+            Diagnostics.ShowInExplorer(zip);
+            Balloon("Fehlerbericht erstellt", Path.GetFileName(zip) + " liegt auf dem Desktop.");
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Fehlerbericht: " + ex.Message);
+            MessageBox.Show("Fehlerbericht konnte nicht erstellt werden:\n" + ex.Message, "SplitDesk",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
 
     // ---------------- Hotkeys ----------------
 
@@ -612,6 +658,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(settings);
         menu.Items.Add("Konfigurationsdatei öffnen", null, (_, _) => OpenConfig());
         menu.Items.Add("Windows-Taskleiste kurz zeigen", null, (_, _) => _hider.SetTemporarilyShown(true));
+        menu.Items.Add("Fehlerbericht erstellen", null, (_, _) => CreateReport());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Beenden", null, (_, _) => ExitThread());
         menu.Opening += (_, _) => menu.Items[2].Visible = _cfg.HideWindowsTaskbar;
@@ -639,6 +686,7 @@ internal sealed class TrayApp : ApplicationContext
         _cleanedUp = true;
         try { _timer?.Stop(); } catch { }
         try { _updateTimer.Stop(); } catch { }
+        try { _healthTimer.Stop(); } catch { }
         try { _showWait?.Unregister(null); } catch { }
         try { _games?.Dispose(); } catch { }
         try { _keys?.Dispose(); } catch { }
@@ -657,6 +705,7 @@ internal sealed class TrayApp : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        Guardian.MarkClean(); // gewolltes Beenden – der Wächter greift nicht ein
         Cleanup();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         SystemEvents.SessionEnding -= OnSessionEnding;

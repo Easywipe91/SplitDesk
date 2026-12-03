@@ -65,6 +65,9 @@ internal sealed class AppConfig
     public AppRule? FindRule(string exe) =>
         exe.Length == 0 ? null : AppRules.FirstOrDefault(r => Normalize(r.Exe) == Normalize(exe));
 
+    /// <summary>Version, die nach einem fehlgeschlagenen Update nicht erneut automatisch installiert wird.</summary>
+    public string? SkippedVersion { get; set; }
+
     /// <summary>Neue Versionen automatisch von GitHub laden und installieren.</summary>
     public bool AutoUpdate { get; set; } = true;
 

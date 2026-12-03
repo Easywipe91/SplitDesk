@@ -49,6 +49,7 @@ internal sealed class SettingsForm : Form
     // Sichern / Laden
     private readonly Button _export = new();
     private readonly Button _import = new();
+    private readonly Button _report = new();
 
     /// <summary>Eintrag in der Spieleliste.</summary>
     private sealed record GameItem(string Exe, bool Full)
@@ -70,6 +71,9 @@ internal sealed class SettingsForm : Form
 
     /// <summary>Regel für ein Programm wurde hinzugefügt oder geändert (Exe-Name).</summary>
     public event Action<string>? RuleChanged;
+
+    /// <summary>"Fehlerbericht erstellen" wurde geklickt.</summary>
+    public event Action? ReportRequested;
 
     /// <summary>Gesicherte Einstellungen sollen übernommen werden.</summary>
     public event Action<AppConfig>? ImportRequested;
@@ -153,6 +157,9 @@ internal sealed class SettingsForm : Form
         Place(p, _export, 12, 246, 170, 27);
         _import.Text = "Einstellungen laden …";
         Place(p, _import, 190, 246, 170, 27);
+        _report.Text = "Fehlerbericht erstellen";
+        Place(p, _report, 12, 280, 170, 27);
+        Hint(p, "Packt Log, Einstellungen und Systeminfos als ZIP auf den Desktop – zum Weitergeben bei Problemen.", 312);
     }
 
     private void BuildTaskbar(Control p)
@@ -395,6 +402,7 @@ internal sealed class SettingsForm : Form
         // Sichern / Laden
         _export.Click += (_, _) => ExportSettings();
         _import.Click += (_, _) => ImportSettings();
+        _report.Click += (_, _) => ReportRequested?.Invoke();
 
         // Unten
         _autostart.CheckedChanged += (_, _) => { if (!_loading) Autostart.Set(_autostart.Checked); };

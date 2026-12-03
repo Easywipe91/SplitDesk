@@ -263,12 +263,7 @@ internal sealed class SplitTaskbar : Form
     {
         if ((DateTime.UtcNow - _pinsLoaded).TotalSeconds > 20) ReloadPins();
 
-        var wins = new List<IntPtr>();
-        Native.EnumWindows((h, _) =>
-        {
-            if (Win.IsAppWindow(h)) wins.Add(h);
-            return true;
-        }, IntPtr.Zero);
+        var wins = Win.AppWindows(); // gemeinsam mit der anderen Leiste, kurz zwischengespeichert
 
         var running = new Dictionary<string, List<IntPtr>>();
         var infos = new Dictionary<string, (string? exe, string? aumid)>();
@@ -1104,6 +1099,7 @@ internal sealed class SplitTaskbar : Form
             case HSHELL_WINDOWDESTROYED:
             case HSHELL_REDRAW:
                 // sofort aktualisieren statt auf den Timer zu warten (gebündelt)
+                Win.InvalidateAppWindows();
                 if (!_refreshQueued && IsHandleCreated && Visible)
                 {
                     _refreshQueued = true;
