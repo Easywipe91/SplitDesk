@@ -337,7 +337,7 @@ internal sealed class CalendarFlyout : BarFlyout
         _notesOk = await Notes.EnsureAccessAsync(ask: true);
         _notes = _notesOk ? await Notes.GetAsync() : new List<Notes.Note>();
 
-        var size = Layout();
+        var size = Arrange();
         ShowAbove(anchor, barTop, clamp, size);
         _poll.Start();
     }
@@ -354,7 +354,7 @@ internal sealed class CalendarFlyout : BarFlyout
         return Math.Min(Math.Min(MaxCards, fit), _notes.Count);
     }
 
-    private Size Layout()
+    private Size Arrange()
     {
         int w = R(360), pad = R(16), y = pad;
 
@@ -393,7 +393,7 @@ internal sealed class CalendarFlyout : BarFlyout
 
     private void Rebuild()
     {
-        var size = Layout();
+        var size = Arrange();
         PlaceAbove(_anchor, _barTop, _clamp, size);
         _hover = -1;
         Invalidate();
