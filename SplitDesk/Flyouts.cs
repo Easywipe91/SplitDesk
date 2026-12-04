@@ -91,7 +91,7 @@ internal abstract class BarFlyout : AcrylicPopup
 
     protected static void Open(string target)
     {
-        try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); } catch { }
+        Win.Open(target);
     }
 }
 

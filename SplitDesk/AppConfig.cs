@@ -59,6 +59,9 @@ internal sealed class AppConfig
     /// <summary>Fensterpositionen nach Standby / Monitor-Aus wiederherstellen.</summary>
     public bool RestoreLayout { get; set; } = true;
 
+    /// <summary>Autostart über geplante Aufgabe mit Adminrechten (schneller, kann auch Admin-Fenster verwalten).</summary>
+    public bool FastStart { get; set; }
+
     /// <summary>Eigenes Startmenü (Klick auf Start und Win-Taste) statt Windows/Start11.</summary>
     public bool OwnStartMenu { get; set; } = true;
 

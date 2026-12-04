@@ -930,10 +930,7 @@ internal sealed class SplitTaskbar : Form
             string? target = g.Pin?.Launch
                              ?? (g.Aumid != null ? Pins.AppsFolderPrefix + g.Aumid : g.ExePath);
             if (target == null) return;
-            if (target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
-                Process.Start("explorer.exe", target);
-            else
-                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            Win.Open(target);
         }
         catch { /* Start fehlgeschlagen */ }
     }
@@ -1041,7 +1038,7 @@ internal sealed class SplitTaskbar : Form
 
     private static void Start(string target)
     {
-        try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); } catch { }
+        Win.Open(target);
     }
 
     /// <summary>Rechtsklick auf ein App-Symbol: offene Fenster, App starten, Anheften, Andocken, Schließen.</summary>

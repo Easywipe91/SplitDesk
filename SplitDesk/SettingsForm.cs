@@ -64,6 +64,8 @@ internal sealed class SettingsForm : Form
     // Unten
     private readonly CheckBox _autostart = new();
     private readonly CheckBox _autoUpdate = new();
+    private readonly CheckBox _fastStart = new();
+    private readonly ToolTip _tip = new();
     private readonly Button _checkUpdate = new();
     private readonly Label _updateStatus = new();
     private readonly Label _status = new();
@@ -99,7 +101,7 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(480, 506);
+        ClientSize = new Size(480, 532);
 
         var tabs = new TabControl { Location = new Point(10, 10), Size = new Size(460, 382) };
         Controls.Add(tabs);
@@ -113,18 +115,24 @@ internal sealed class SettingsForm : Form
         _autostart.Text = L.T("Mit Windows starten (im Hintergrund)", "Start with Windows (in background)");
         _autostart.AutoSize = true;
         Place(this, _autostart, 14, 404);
+        _fastStart.Text = L.T("Schnell und mit Adminrechten starten", "Start fast and with admin rights");
+        _fastStart.AutoSize = true;
+        Place(this, _fastStart, 32, 428);
+        _tip.SetToolTip(_fastStart, L.T(
+            "Startet über die Aufgabenplanung direkt bei der Anmeldung (ohne Verzögerung) und kann auch Fenster verwalten, die als Administrator laufen.",
+            "Starts via Task Scheduler right at sign-in (no delay) and can also manage windows running as administrator."));
         _autoUpdate.Text = L.T("Automatisch aktualisieren", "Update automatically");
         _autoUpdate.AutoSize = true;
-        Place(this, _autoUpdate, 14, 430);
+        Place(this, _autoUpdate, 14, 456);
         _checkUpdate.Text = L.T("Jetzt nach Updates suchen", "Check for updates now");
-        Place(this, _checkUpdate, 290, 426, 178, 27);
+        Place(this, _checkUpdate, 290, 452, 178, 27);
         _updateStatus.AutoSize = true;
         _updateStatus.ForeColor = SystemColors.GrayText;
         _updateStatus.Text = $"Version {Updater.Current.ToString(3)}";
-        Place(this, _updateStatus, 14, 458);
+        Place(this, _updateStatus, 14, 484);
         _status.AutoSize = true;
         _status.Text = L.T("Läuft", "Running");
-        Place(this, _status, 14, 482);
+        Place(this, _status, 14, 508);
 
         ResumeLayout(false);
         PerformLayout();
@@ -428,7 +436,34 @@ internal sealed class SettingsForm : Form
         _report.Click += (_, _) => ReportRequested?.Invoke();
 
         // Unten
-        _autostart.CheckedChanged += (_, _) => { if (!_loading) Autostart.Set(_autostart.Checked); };
+        _autostart.CheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            Autostart.Set(_autostart.Checked);
+            _loading = true;
+            _fastStart.Checked = Autostart.FastStart;
+            _fastStart.Enabled = _autostart.Checked;
+            _loading = false;
+        };
+        _fastStart.CheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            bool want = _fastStart.Checked;
+            Cursor = Cursors.WaitCursor;
+            bool ok = Autostart.SetFast(want);
+            Cursor = Cursors.Default;
+            _cfg().FastStart = Autostart.FastStart; // laufende Einstellungen nicht überschreiben
+            _loading = true;
+            _fastStart.Checked = Autostart.FastStart;
+            _loading = false;
+            if (!ok)
+                MessageBox.Show(this, L.T("Das hat nicht geklappt – wurde die Admin-Abfrage abgelehnt?",
+                                          "That didn't work – was the admin prompt declined?"),
+                    "SplitDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else if (want && !Environment.IsPrivilegedProcess)
+                _status.Text = L.T("Schneller Start aktiv – Adminrechte ab der nächsten Anmeldung",
+                                   "Fast start active – admin rights from next sign-in");
+        };
         Bind(_autoUpdate, v => _cfg().AutoUpdate = v);
         _checkUpdate.Click += (_, _) => UpdateCheckRequested?.Invoke();
     }
@@ -663,6 +698,8 @@ internal sealed class SettingsForm : Form
             _gameSide.SelectedIndex = cfg.GamesOnLeft ? 0 : 1;
             _clip.Checked = cfg.ClipCursorInGames;
             _autostart.Checked = Autostart.IsEnabled;
+            _fastStart.Checked = cfg.FastStart;
+            _fastStart.Enabled = _autostart.Checked;
             _autoUpdate.Checked = cfg.AutoUpdate;
             ReloadGames();
             ReloadRules(SelectedRule());

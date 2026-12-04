@@ -73,10 +73,10 @@ internal static class AppCatalog
     {
         try
         {
-            if (target.StartsWith(Pins.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase) || target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
-                Process.Start(new ProcessStartInfo("explorer.exe", target) { UseShellExecute = true });
+            if (admin)
+                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, Verb = "runas" });
             else
-                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, Verb = admin ? "runas" : "" });
+                Win.Open(target);
         }
         catch (Exception ex)
         {

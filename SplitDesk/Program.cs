@@ -15,7 +15,7 @@ internal static class Program
             if (cfg.HideWindowsTaskbar) TaskbarHider.EmergencyRestore();
         }
         catch { }
-        try { Autostart.Set(false); } catch { }
+        try { Autostart.Set(false); } catch { } // entfernt auch die geplante Aufgabe (fragt nach Adminrechten)
     }
 
     private static void Quit()
@@ -54,6 +54,19 @@ internal static class Program
         if (args.Any(a => a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)))
         {
             Uninstall();
+            return;
+        }
+
+        // Schneller Start: läuft mit Adminrechten (von den Einstellungen gestartet)
+        int ti = Array.FindIndex(args, a => a.Equals("--install-task", StringComparison.OrdinalIgnoreCase));
+        if (ti >= 0)
+        {
+            Environment.ExitCode = Autostart.InstallTask(ti + 1 < args.Length ? args[ti + 1] : Environment.UserDomainName + "\\" + Environment.UserName) ? 0 : 1;
+            return;
+        }
+        if (args.Any(a => a.Equals("--remove-task", StringComparison.OrdinalIgnoreCase)))
+        {
+            Environment.ExitCode = Autostart.RemoveTask() ? 0 : 1;
             return;
         }
 
