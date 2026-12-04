@@ -112,7 +112,7 @@ internal static class Txt
                 new DPixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied),
                 96f, 96f, RenderTargetUsage.None, Vortice.Direct2D1.FeatureLevel.Default);
             using var rt = _d2d!.CreateWicBitmapRenderTarget(wb, props);
-            rt.TextAntialiasMode = TextAntialiasMode.Grayscale;
+            rt.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
             rt.BeginDraw();
             foreach (var c in list)
             {
