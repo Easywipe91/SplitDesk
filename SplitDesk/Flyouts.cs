@@ -34,7 +34,8 @@ internal abstract class BarFlyout : AcrylicPopup
     /// <summary>Rechtsbündig über dem Anker platzieren, innerhalb der Hälfte der Leiste.</summary>
     protected void PlaceAbove(Rectangle anchor, int barTop, Rectangle clamp, Size size)
     {
-        int x = Math.Max(clamp.Left + R(12), Math.Min(anchor.Right - size.Width, clamp.Right - size.Width - R(12)));
+        int want = AlignLeft ? anchor.X - R(8) : anchor.Right - size.Width;
+        int x = Math.Max(clamp.Left + R(12), Math.Min(want, clamp.Right - size.Width - R(12)));
         int y = barTop - size.Height - R(12);
         Bounds = new Rectangle(x, y, size.Width, size.Height);
     }
@@ -67,6 +68,9 @@ internal abstract class BarFlyout : AcrylicPopup
         _closedAt = DateTime.UtcNow;
         OnClosed();
     }
+
+    /// <summary>Links bündig am Anker statt rechtsbündig (Startmenü).</summary>
+    protected virtual bool AlignLeft => false;
 
     protected virtual void OnClosed() { }
 

@@ -139,6 +139,7 @@ internal sealed class StartMenu : BarFlyout
     }
 
     protected override bool KeepOpen => _menu.Visible;
+    protected override bool AlignLeft => true; // wie Windows: links bündig mit dem Startknopf
 
     public async Task ShowAtAsync(Rectangle anchor, int barTop, Rectangle clamp, float s)
     {
@@ -159,11 +160,10 @@ internal sealed class StartMenu : BarFlyout
 
         // Breite fest, Zeilen = Platz für 12 Programme
         int w = R(470), h = R(16) + R(44) + R(10) + 12 * R(40) + R(10) + R(36) + R(10) + R(36) + R(14);
-        ShowAbove(anchor, barTop, clamp, new Size(w, h));
-        // Startmenü links bündig mit dem Startknopf (wie Windows), nicht rechtsbündig
-        int x = Math.Max(clamp.Left + R(12), Math.Min(anchor.X - R(8), clamp.Right - w - R(12)));
-        Location = new Point(x, Location.Y);
+        // Größe und Platz vor dem Anzeigen festlegen, damit nichts aufblitzt
+        PlaceAbove(anchor, barTop, clamp, new Size(w, h));
         Arrange();
+        ShowAbove(anchor, barTop, clamp, new Size(w, h));
         Invalidate();
 
         _all = await AppCatalog.GetAsync();
