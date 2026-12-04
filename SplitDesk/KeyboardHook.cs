@@ -24,7 +24,7 @@ internal sealed class KeyboardHook : IDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
 
     private const int WH_KEYBOARD_LL = 13;
-    private const int WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
+    private const int WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104, WM_KEYUP = 0x0101, WM_SYSKEYUP = 0x0105;
     private const uint LLKHF_INJECTED = 0x10;
 
     private readonly LowLevelProc _proc; // Referenz halten, sonst räumt der GC den Callback weg
@@ -35,6 +35,11 @@ internal sealed class KeyboardHook : IDisposable
     /// die Taste wird nicht an Windows weitergegeben.
     /// </summary>
     public Func<Keys, bool, bool>? WinArrow { get; set; }
+
+    /// <summary>Win-Taste allein gedrückt und losgelassen. true = erledigt (eigenes Startmenü), Windows öffnet seins nicht.</summary>
+    public Func<bool>? WinAlone { get; set; }
+
+    private bool _winHeld, _winAlone;
 
     public KeyboardHook()
     {
@@ -50,6 +55,37 @@ internal sealed class KeyboardHook : IDisposable
         try
         {
             int msg = wParam.ToInt32();
+            if (nCode >= 0 && WinAlone != null)
+            {
+                var kk = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                bool injected = (kk.flags & LLKHF_INJECTED) != 0;
+                bool isWin = kk.vkCode is 0x5B or 0x5C;
+                if (!injected)
+                {
+                    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+                    {
+                        if (isWin)
+                        {
+                            if (!_winHeld) { _winHeld = true; _winAlone = true; }
+                        }
+                        else if (_winHeld) _winAlone = false; // Win+E usw. bleibt bei Windows
+                    }
+                    else if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && isWin)
+                    {
+                        bool alone = _winHeld && _winAlone;
+                        _winHeld = _winAlone = false;
+                        if (alone && WinAlone())
+                        {
+                            // Wie AutoHotkey: Maskentaste einspielen und Win selbst loslassen – dann denkt
+                            // Windows an eine Tastenkombination und öffnet sein Startmenü nicht.
+                            Native.keybd_event(0xE8, 0, 0, UIntPtr.Zero);
+                            Native.keybd_event(0xE8, 0, Native.KEYEVENTF_KEYUP, UIntPtr.Zero);
+                            Native.keybd_event((byte)kk.vkCode, 0, Native.KEYEVENTF_KEYUP, UIntPtr.Zero);
+                            return new IntPtr(1);
+                        }
+                    }
+                }
+            }
             if (nCode >= 0 && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && WinArrow != null)
             {
                 var k = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);

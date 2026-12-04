@@ -162,6 +162,21 @@ internal static class Win
         Native.SetForegroundWindow(h);
     }
 
+    /// <summary>Fenster sicher in den Vordergrund holen – auch wenn Windows das gerade sperrt (z. B. nach der Win-Taste).</summary>
+    public static void ForceActivate(IntPtr h)
+    {
+        var fg = Native.GetForegroundWindow();
+        uint fgThread = Native.GetWindowThreadProcessId(fg, out _);
+        uint me = Native.GetCurrentThreadId();
+        if (fg != IntPtr.Zero && fgThread != me && Native.AttachThreadInput(me, fgThread, true))
+        {
+            Native.BringWindowToTop(h);
+            Native.SetForegroundWindow(h);
+            Native.AttachThreadInput(me, fgThread, false);
+        }
+        else Native.SetForegroundWindow(h);
+    }
+
     /// <summary>Drückt die Tasten nacheinander und lässt sie in umgekehrter Reihenfolge los.</summary>
     public static void Tap(params byte[] keys)
     {

@@ -31,7 +31,8 @@ a German Windows.
 **Taskbar (optional)**
 - Own **Windows 11 style taskbar** on both halves (or one): transparent, pinned apps, grouping, thumbnails,
   tray icons behind the arrow, clock, context menus, drag & drop sorting
-- Own **volume** (with output device switch) and **calendar** flyouts right above the clicked bar
+- Own **start menu** (classic style: pinned apps, all programs, search, folders, power) – opens above the clicked start button, also with the Win key
+- Own **volume** flyout with media controls, per-app volume, network status and output device switch; **calendar** with notifications – right above the clicked bar
 - Or keep the normal Windows taskbar
 
 **Other**
@@ -87,8 +88,7 @@ While SplitDesk runs, Windows' own snapping is turned off (restored on exit).
 - **Firefox:** to keep video fullscreen on its half, set `full-screen-api.ignore-widgets` to `true` in
   `about:config`. Chrome, Edge & co. don't need this.
 - Programs that fight fullscreen on a half (e.g. Edge) automatically get the full height.
-- The Windows Start menu, quick settings and notifications still open where Windows puts them.
-  A start menu like [Open-Shell](https://github.com/Open-Shell/Open-Shell-Menu) is opened by SplitDesk above its own start button.
+- Quick settings (Win+A) and the Windows notification center still open where Windows puts them.
 
 ## Emergency
 

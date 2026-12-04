@@ -30,7 +30,8 @@ Funktioniert mit jedem breiten Monitor (z. B. 21:9 oder 32:9), die Aufteilung is
 **Taskleiste (optional)**
 - Eigene **Taskleiste im Windows-11-Stil** auf beiden Hälften (oder nur einer): durchsichtig, angeheftete Apps,
   Gruppierung, Vorschaubilder, Tray-Symbole hinter dem Pfeil, Uhr, Kontextmenüs, Symbole per Drag & Drop sortieren
-- Eigene **Lautstärke** (mit Wechsel des Ausgabegeräts) und **Kalender** direkt über der angeklickten Leiste
+- Eigenes **Startmenü** (klassischer Stil: angeheftete Apps, alle Programme, Suche, Ordner, Ausschalten) – öffnet über dem angeklickten Startknopf, auch per Win-Taste
+- Eigenes **Lautstärke**-Fenster mit Medien-Steuerung, Lautstärke pro App, Netzwerk-Status und Ausgabegerät; **Kalender** mit Mitteilungen – direkt über der angeklickten Leiste
 - Alternativ bleibt die normale Windows-Taskleiste
 
 **Sonstiges**
@@ -84,8 +85,7 @@ Solange SplitDesk läuft, ist das Andocken von Windows selbst ausgeschaltet (wir
 - **Firefox:** Damit Video-Vollbild auf der Hälfte bleibt, in `about:config` den Wert
   `full-screen-api.ignore-widgets` auf `true` setzen. Chrome, Edge & Co. brauchen das nicht.
 - Programme, die sich gegen das Vollbild auf der Hälfte wehren (z. B. Edge), bekommen automatisch die volle Höhe.
-- Das Windows-Startmenü, Schnelleinstellungen und Benachrichtigungen öffnen weiterhin dort, wo Windows sie hinlegt.
-  Ein Startmenü wie [Open-Shell](https://github.com/Open-Shell/Open-Shell-Menu) öffnet SplitDesk über dem eigenen Startknopf.
+- Schnelleinstellungen (Win+A) und das Windows-Mitteilungscenter öffnen weiterhin dort, wo Windows sie hinlegt.
 
 ## Notfall
 

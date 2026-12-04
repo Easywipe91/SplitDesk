@@ -150,6 +150,96 @@ internal static class Audio
         }
     }
 
+    // ---------------- Lautstärke pro App (wie der Windows-Lautstärkemixer) ----------------
+
+    public sealed record AppVolume(int Pid, string Name, string? ExePath, float Level, bool Muted);
+
+    /// <summary>Alle Audio-Sitzungen des Standardgeräts, eine Zeile pro Programm.</summary>
+    public static List<AppVolume> Apps()
+    {
+        var list = new List<AppVolume>();
+        foreach (var (pid, sv) in Sessions())
+        {
+            if (list.Any(a => a.Pid == pid)) continue; // mehrere Sitzungen eines Programms → eine Zeile
+            try
+            {
+                sv.GetMasterVolume(out float level);
+                sv.GetMute(out bool muted);
+                string? path = pid == 0 ? null : Win.ProcessPath((uint)pid);
+                list.Add(new AppVolume(pid, AppName(pid, path), path, level, muted));
+            }
+            catch { }
+        }
+        return list.OrderBy(a => a.Pid == 0).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    public static void SetAppLevel(int pid, float level)
+    {
+        level = Math.Clamp(level, 0f, 1f);
+        foreach (var (p, sv) in Sessions())
+        {
+            if (p != pid) continue;
+            try
+            {
+                sv.SetMasterVolume(level, ref _ctx);
+                if (level > 0) sv.SetMute(false, ref _ctx);
+            }
+            catch { }
+        }
+    }
+
+    public static void SetAppMute(int pid, bool mute)
+    {
+        foreach (var (p, sv) in Sessions())
+            if (p == pid) try { sv.SetMute(mute, ref _ctx); } catch { }
+    }
+
+    private static string AppName(int pid, string? path)
+    {
+        if (pid == 0) return L.T("Systemsounds", "System sounds");
+        try
+        {
+            if (path != null)
+            {
+                var desc = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileDescription;
+                if (!string.IsNullOrWhiteSpace(desc) && desc.Length <= 40) return desc.Trim();
+                return Path.GetFileNameWithoutExtension(path);
+            }
+            return System.Diagnostics.Process.GetProcessById(pid).ProcessName;
+        }
+        catch { return $"PID {pid}"; }
+    }
+
+    /// <summary>Aktive Sitzungen (Prozess-ID, Lautstärke-Schnittstelle) des Standard-Ausgabegeräts.</summary>
+    private static List<(int pid, ISimpleAudioVolume vol)> Sessions()
+    {
+        var result = new List<(int, ISimpleAudioVolume)>();
+        try
+        {
+            var en = Enumerator();
+            if (en == null || en.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out var dev) != 0 || dev == null)
+                return result;
+            var iid = typeof(IAudioSessionManager2).GUID;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out var obj) != 0 || obj is not IAudioSessionManager2 mgr) return result;
+            if (mgr.GetSessionEnumerator(out var sessions) != 0 || sessions == null) return result;
+            sessions.GetCount(out int n);
+            for (int i = 0; i < n; i++)
+            {
+                if (sessions.GetSession(i, out var o) != 0 || o is not IAudioSessionControl2 ctl) continue;
+                ctl.GetState(out int state);
+                if (state == 2) continue; // abgelaufen
+                ctl.GetProcessId(out uint pid);
+                bool system = ctl.IsSystemSoundsSession() == 0;
+                if (o is ISimpleAudioVolume sv) result.Add((system ? 0 : (int)pid, sv));
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write("App-Lautstärken: " + ex.Message);
+        }
+        return result;
+    }
+
     /// <summary>Mausrad über dem Lautsprecher: in 2-%-Schritten wie bei Windows.</summary>
     public static void Step(int notches)
     {
@@ -312,6 +402,53 @@ internal static class Audio
         [PreserveSig] int OnDeviceRemoved([MarshalAs(UnmanagedType.LPWStr)] string id);
         [PreserveSig] int OnDefaultDeviceChanged(EDataFlow flow, ERole role, [MarshalAs(UnmanagedType.LPWStr)] string? id);
         [PreserveSig] int OnPropertyValueChanged([MarshalAs(UnmanagedType.LPWStr)] string id, PropertyKey key);
+    }
+
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionManager2
+    {
+        [PreserveSig] int GetAudioSessionControl(IntPtr guid, int flags, out IntPtr control);
+        [PreserveSig] int GetSimpleAudioVolume(IntPtr guid, int flags, out IntPtr volume);
+        [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator? sessions);
+        [PreserveSig] int RegisterSessionNotification(IntPtr n);
+        [PreserveSig] int UnregisterSessionNotification(IntPtr n);
+        [PreserveSig] int RegisterDuckNotification([MarshalAs(UnmanagedType.LPWStr)] string id, IntPtr n);
+        [PreserveSig] int UnregisterDuckNotification(IntPtr n);
+    }
+
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionEnumerator
+    {
+        [PreserveSig] int GetCount(out int count);
+        [PreserveSig] int GetSession(int index, [MarshalAs(UnmanagedType.IUnknown)] out object? session);
+    }
+
+    [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioSessionControl2
+    {
+        [PreserveSig] int GetState(out int state);
+        [PreserveSig] int GetDisplayName(out IntPtr name);
+        [PreserveSig] int SetDisplayName(IntPtr name, IntPtr ctx);
+        [PreserveSig] int GetIconPath(out IntPtr path);
+        [PreserveSig] int SetIconPath(IntPtr path, IntPtr ctx);
+        [PreserveSig] int GetGroupingParam(out Guid g);
+        [PreserveSig] int SetGroupingParam(IntPtr g, IntPtr ctx);
+        [PreserveSig] int RegisterAudioSessionNotification(IntPtr n);
+        [PreserveSig] int UnregisterAudioSessionNotification(IntPtr n);
+        [PreserveSig] int GetSessionIdentifier(out IntPtr id);
+        [PreserveSig] int GetSessionInstanceIdentifier(out IntPtr id);
+        [PreserveSig] int GetProcessId(out uint pid);
+        [PreserveSig] int IsSystemSoundsSession();
+        [PreserveSig] int SetDuckingPreference([MarshalAs(UnmanagedType.Bool)] bool optOut);
+    }
+
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISimpleAudioVolume
+    {
+        [PreserveSig] int SetMasterVolume(float level, ref Guid ctx);
+        [PreserveSig] int GetMasterVolume(out float level);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid ctx);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
     }
 
     /// <summary>Undokumentiert, aber seit Windows 7 stabil – damit wechseln auch die Windows-Soundeinstellungen das Gerät.</summary>

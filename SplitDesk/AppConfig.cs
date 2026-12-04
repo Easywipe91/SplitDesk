@@ -59,6 +59,12 @@ internal sealed class AppConfig
     /// <summary>Fensterpositionen nach Standby / Monitor-Aus wiederherstellen.</summary>
     public bool RestoreLayout { get; set; } = true;
 
+    /// <summary>Eigenes Startmenü (Klick auf Start und Win-Taste) statt Windows/Start11.</summary>
+    public bool OwnStartMenu { get; set; } = true;
+
+    /// <summary>Angeheftete Programme im eigenen Startmenü (null = beim ersten Öffnen aus der Taskleiste übernehmen).</summary>
+    public List<PinEntry>? StartPins { get; set; }
+
     /// <summary>Programme öffnen sich dort, wo sie zuletzt angedockt waren.</summary>
     public bool RememberPlaces { get; set; } = true;
 

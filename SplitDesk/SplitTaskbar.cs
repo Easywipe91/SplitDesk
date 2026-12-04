@@ -37,6 +37,7 @@ internal sealed class SplitTaskbar : Form
     private readonly TrayFlyout _flyout;
     private readonly SoundFlyout _sound = new();
     private readonly CalendarFlyout _calendar = new();
+    private StartMenu? _startMenu;
     private string _volumeGlyph = "\uE767";
     private readonly MenuPopup _menu = new();
     private readonly System.Windows.Forms.Timer _popupTimer = new() { Interval = 60 };
@@ -758,11 +759,8 @@ internal sealed class SplitTaskbar : Form
         {
             case Part.Start:
                 if (button == MouseButtons.Right) Win.Tap(Native.VK_LWIN, (byte)'X');
-                else
-                {
-                    Win.Tap(Native.VK_LWIN);
-                    MoveStartMenuSoon();
-                }
+                else if (_cfg().OwnStartMenu) ToggleStart();
+                else OpenWindowsStart();
                 break;
             case Part.Group:
                 var g = hit.Group!;
@@ -942,11 +940,34 @@ internal sealed class SplitTaskbar : Form
         return Bounds with { Y = top, Height = Bottom - top };
     }
 
+    private void OpenWindowsStart()
+    {
+        Win.Tap(Native.VK_LWIN);
+        MoveStartMenuSoon();
+    }
+
+    public bool StartMenuOpen => _startMenu?.Visible == true;
+
+    /// <summary>Eigenes Startmenü über dem Startknopf dieser Leiste öffnen/schließen.</summary>
+    public void ToggleStart()
+    {
+        if (_startMenu == null)
+        {
+            _startMenu = new StartMenu(_cfg);
+            _startMenu.WindowsStartRequested += OpenWindowsStart;
+        }
+        if (_startMenu.Visible || _startMenu.JustClosed) { _startMenu.CloseFlyout(); return; }
+        HidePopups();
+        _ = _startMenu.ShowAtAsync(RectangleToScreen(_start), Top, PopupClamp(), _s);
+    }
+
+    public void CloseStart() => _startMenu?.CloseFlyout();
+
     private void ToggleSound()
     {
         if (_sound.Visible || _sound.JustClosed) { _sound.CloseFlyout(); return; }
         HidePopups();
-        _sound.ShowAt(RectangleToScreen(_system), Top, PopupClamp(), _s);
+        _ = _sound.ShowAtAsync(RectangleToScreen(_system), Top, PopupClamp(), _s);
     }
 
     /// <summary>Lautsprecher-Symbol passend zur Lautstärke (Windows meldet Änderungen selbst).</summary>

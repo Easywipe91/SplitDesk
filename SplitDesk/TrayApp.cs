@@ -152,6 +152,22 @@ internal sealed class TrayApp : ApplicationContext
         };
         foreach (var bar in Bars) bar.UpdateVolume();
 
+        // Win-Taste allein → eigenes Startmenü auf der Hälfte mit der Maus
+        _keys!.WinAlone = () =>
+        {
+            if (!_cfg.HideWindowsTaskbar || !_cfg.OwnStartMenu) return false;
+            var visible = Bars.Where(b => b.Visible).ToList();
+            if (visible.Count == 0) return false;
+            var cur = Cursor.Position;
+            var bar = visible.FirstOrDefault(b => cur.X >= b.Left && cur.X < b.Right) ?? visible[0];
+            _bar.BeginInvoke(new Action(() =>
+            {
+                foreach (var other in visible) if (other != bar) other.CloseStart();
+                bar.ToggleStart();
+            }));
+            return true;
+        };
+
         Notes.CountChanged += () =>
         {
             foreach (var bar in Bars) bar.NotesChanged();

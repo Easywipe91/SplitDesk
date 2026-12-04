@@ -19,6 +19,7 @@ internal sealed class SettingsForm : Form
 
     // Taskleiste
     private readonly CheckBox _ownBar = new();
+    private readonly CheckBox _ownStart = new();
     private readonly Label _barSideLabel = new();
     private readonly ComboBox _barSide = new();
     private readonly Label _barHeightLabel = new();
@@ -196,6 +197,8 @@ internal sealed class SettingsForm : Form
         _transpValue.AutoSize = true;
         Place(p, _transpValue, 350, 82);
         Check(p, _blur, L.T("Hintergrund unscharf (Acrylic)", "Blurred background (acrylic)"), 110, 30);
+        Check(p, _ownStart, L.T("Eigenes Startmenü (Start-Knopf und Win-Taste)", "Own start menu (Start button and Win key)"), 136, 30);
+        Bind(_ownStart, v => _cfg().OwnStartMenu = v);
     }
 
     private void BuildRules(Control p)
@@ -632,6 +635,7 @@ internal sealed class SettingsForm : Form
         _barSide.Enabled = _barHeight.Enabled = own;
         _barSideLabel.Enabled = _barHeightLabel.Enabled = _barHeightUnit.Enabled = own;
         _transp.Enabled = _transpLabel.Enabled = _transpValue.Enabled = _blur.Enabled = own;
+        _ownStart.Enabled = own;
     }
 
     /// <summary>Alle Felder aus der aktuellen Konfiguration füllen.</summary>
@@ -650,6 +654,7 @@ internal sealed class SettingsForm : Form
             _restoreLayout.Checked = cfg.RestoreLayout;
             _remember.Checked = cfg.RememberPlaces;
             _ownBar.Checked = cfg.HideWindowsTaskbar;
+            _ownStart.Checked = cfg.OwnStartMenu;
             _barSide.SelectedIndex = cfg.BarOnLeft && cfg.BarOnRight ? 0 : cfg.BarOnLeft ? 1 : 2;
             _barHeight.Value = Math.Clamp(cfg.TaskbarHeight, (int)_barHeight.Minimum, (int)_barHeight.Maximum);
             _transp.Value = Math.Clamp(cfg.TaskbarTransparency, 0, 100);

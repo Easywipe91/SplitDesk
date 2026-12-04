@@ -24,7 +24,7 @@ internal abstract class BarFlyout : AcrylicPopup
         {
             bool down = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
             if (!down) { _armed = true; return; }
-            if (_armed && !Bounds.Contains(Cursor.Position)) CloseFlyout();
+            if (_armed && !KeepOpen && !Bounds.Contains(Cursor.Position)) CloseFlyout();
         };
     }
 
@@ -45,7 +45,7 @@ internal abstract class BarFlyout : AcrylicPopup
         PlaceAbove(anchor, barTop, clamp, size);
         _armed = false;
         Show();
-        Activate();
+        Win.ForceActivate(Handle);
         _outside.Start();
         Invalidate();
     }
@@ -70,10 +70,13 @@ internal abstract class BarFlyout : AcrylicPopup
 
     protected virtual void OnClosed() { }
 
+    /// <summary>z. B. während ein Kontextmenü des Flyouts offen ist.</summary>
+    protected virtual bool KeepOpen => false;
+
     protected override void OnDeactivate(EventArgs e)
     {
         base.OnDeactivate(e);
-        CloseFlyout();
+        if (!KeepOpen) CloseFlyout();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -88,61 +91,125 @@ internal abstract class BarFlyout : AcrylicPopup
     }
 }
 
-/// <summary>Netzwerk + Lautstärke + Ausgabegerät (z. B. Lautsprecher ↔ Audio-Interface) direkt über der Leiste.</summary>
+/// <summary>
+/// Medien + Netzwerk + Lautstärke (gesamt und pro App) + Ausgabegerät direkt über der Leiste.
+/// </summary>
 internal sealed class SoundFlyout : BarFlyout
 {
-    private Rectangle _mute, _track, _settings, _quick, _netRow, _netGear;
-    private int _volHeadY;
+    private const int MaxApps = 6;
+
+    private Rectangle _anchor, _clamp;
+    private int _barTop;
+
+    // Medien
+    private Media.Info? _media;
+    private Rectangle _mediaCard, _mPrev, _mPlay, _mNext;
+
+    // Netzwerk
+    private Rectangle _netRow, _netGear;
     private Net.Info? _net;
     private (long rx, long tx)? _lastBytes;
     private DateTime _lastBytesAt;
     private string _rate = "";
-    private int _pollCount;
-    private readonly List<(Audio.Device dev, Rectangle rect)> _devices = new();
+
+    // Lautstärke
+    private int _volHeadY, _appsHeadY, _devHeadY;
+    private Rectangle _mute, _track, _settings, _quick;
     private (float level, bool muted)? _state;
+    private List<Audio.AppVolume> _apps = new();
+    private readonly List<(Rectangle icon, Rectangle track)> _appRows = new();
+    private readonly Dictionary<string, Bitmap?> _appIcons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<(Audio.Device dev, Rectangle rect)> _devices = new();
+
     private readonly System.Windows.Forms.Timer _poll = new() { Interval = 300 };
-    private bool _dragging;
-    private int _hover = -1; // 0 = Stumm, 1 = Einstellungen, 2 = Schnelleinstellungen, 10+ = Gerät
+    private int _pollCount;
+    private int _drag = int.MinValue; // -1 = Gesamtlautstärke, 0.. = App
+    private int _hover = -1;          // 0 Stumm, 1 Sound-Einst., 2 Schnelleinst., 3 Zahnrad, 4 Netzwerk,
+                                      // 5 zurück, 6 Play, 7 weiter, 8 Medienkarte, 10+ Gerät, 100+ App-Symbol
 
     public SoundFlyout()
     {
-        _poll.Tick += (_, _) =>
+        _poll.Tick += async (_, _) =>
         {
-            if (++_pollCount % 3 == 0) UpdateRate();
-            if (_dragging) return;
-            var s = Audio.Get();
-            if (s != _state) { _state = s; Invalidate(); }
+            _pollCount++;
+            if (_pollCount % 3 == 0) UpdateRate();
+            if (_drag != int.MinValue) return;
+            var st = Audio.Get();
+            if (st != _state) { _state = st; Invalidate(); }
+            if (_pollCount % 3 == 0) RefreshApps();
+            if (_pollCount % 4 == 0) await RefreshMedia();
         };
     }
 
-    public void ShowAt(Rectangle anchor, int barTop, Rectangle clamp, float s)
+    public async Task ShowAtAsync(Rectangle anchor, int barTop, Rectangle clamp, float s)
     {
         ScaleFonts(s);
+        _anchor = anchor;
+        _barTop = barTop;
+        _clamp = clamp;
         _state = Audio.Get();
-        var devices = Audio.Outputs();
+        _apps = Audio.Apps();
+        _media = await Media.GetAsync();
         _net = Net.Current();
         _lastBytes = null;
         _rate = "";
         UpdateRate();
+        ShowAbove(anchor, barTop, clamp, Arrange(Audio.Outputs()));
+        _poll.Start();
+    }
+
+    private Size Arrange(List<Audio.Device> devices)
+    {
         int w = R(360), pad = R(16), y = pad;
+
+        // Medien
+        if (_media != null)
+        {
+            _mediaCard = new Rectangle(pad - R(6), y, w - 2 * pad + R(12), R(84));
+            int cx = _mediaCard.Right - R(10) - R(3 * 34);
+            _mPrev = new Rectangle(cx, _mediaCard.Y + R(44), R(34), R(32));
+            _mPlay = new Rectangle(cx + R(34), _mediaCard.Y + R(44), R(34), R(32));
+            _mNext = new Rectangle(cx + R(68), _mediaCard.Y + R(44), R(34), R(32));
+            y += R(84) + R(14);
+        }
+        else _mediaCard = _mPrev = _mPlay = _mNext = Rectangle.Empty;
 
         // Netzwerk
         _netGear = new Rectangle(w - pad - R(32), y - R(4), R(32), R(30));
+        _netHeadY = y;
         y += R(30);
         _netRow = new Rectangle(pad - R(6), y, w - 2 * pad + R(12), R(64));
         y += R(64) + R(12);
 
-        // Lautstärke
+        // Gesamtlautstärke
         _volHeadY = y;
-        y += R(26); // Überschrift
+        y += R(26);
         _mute = new Rectangle(pad, y, R(40), R(40));
         _track = new Rectangle(pad + R(52), y + R(14), w - 2 * pad - R(52) - R(52), R(12));
-        y += R(52);
+        y += R(48);
 
+        // Apps
+        _appRows.Clear();
+        if (_apps.Count > 0)
+        {
+            _appsHeadY = y;
+            y += R(26);
+            foreach (var _ in _apps.Take(MaxApps))
+            {
+                var icon = new Rectangle(pad + R(4), y + R(4), R(28), R(28));
+                var track = new Rectangle(pad + R(140), y + R(12), w - 2 * pad - R(140) - R(44), R(12));
+                _appRows.Add((icon, track));
+                y += R(36);
+            }
+            y += R(6);
+        }
+
+        // Ausgabegeräte
         _devices.Clear();
         if (devices.Count > 0)
         {
-            y += R(28); // "Ausgabegerät"
+            _devHeadY = y;
+            y += R(26);
             foreach (var d in devices)
             {
                 _devices.Add((d, new Rectangle(pad - R(6), y, w - 2 * pad + R(12), R(36))));
@@ -154,9 +221,35 @@ internal sealed class SoundFlyout : BarFlyout
         _settings = new Rectangle(pad, y, half, R(34));
         _quick = new Rectangle(pad + half + R(8), y, half, R(34));
         y += R(34) + pad;
+        return new Size(w, y);
+    }
 
-        ShowAbove(anchor, barTop, clamp, new Size(w, y));
-        _poll.Start();
+    private int _netHeadY;
+
+    private void Rebuild()
+    {
+        if (!Visible) return;
+        PlaceAbove(_anchor, _barTop, _clamp, Arrange(_devices.Select(d => d.dev).ToList()));
+        _hover = -1;
+        Invalidate();
+    }
+
+    private void RefreshApps()
+    {
+        var apps = Audio.Apps();
+        bool sameRows = apps.Count == _apps.Count && apps.Select(a => a.Pid).SequenceEqual(_apps.Select(a => a.Pid));
+        _apps = apps;
+        if (sameRows) Invalidate();
+        else Rebuild();
+    }
+
+    private async Task RefreshMedia()
+    {
+        var m = await Media.GetAsync();
+        bool had = _media != null, has = m != null;
+        _media = m;
+        if (had != has) Rebuild();
+        else Invalidate();
     }
 
     /// <summary>Aktuelle Übertragungsrate aus der Differenz der Byte-Zähler.</summary>
@@ -177,31 +270,82 @@ internal sealed class SoundFlyout : BarFlyout
     protected override void OnClosed()
     {
         _poll.Stop();
-        _dragging = false;
+        _drag = int.MinValue;
+    }
+
+    private Bitmap? AppIcon(Audio.AppVolume a)
+    {
+        if (a.ExePath == null) return null;
+        if (!_appIcons.TryGetValue(a.ExePath, out var bmp))
+            _appIcons[a.ExePath] = bmp = WinShell.FileIcon(a.ExePath, 32);
+        return bmp;
+    }
+
+    private void DrawSlider(Graphics g, Rectangle t, float level, bool muted)
+    {
+        var accent = Fx.AccentLight();
+        var line = new RectangleF(t.X, t.Y + t.Height / 2f - R(2), t.Width, R(4));
+        Fx.FillRound(g, Color.FromArgb(90, 255, 255, 255), line, R(2));
+        var col = muted ? Color.FromArgb(150, 150, 150) : accent;
+        Fx.FillRound(g, col, line with { Width = t.Width * level }, R(2));
+        float kx = t.X + t.Width * level;
+        using (var knob = new SolidBrush(Color.FromArgb(69, 69, 69)))
+            g.FillEllipse(knob, kx - R(10), t.Y + t.Height / 2f - R(10), R(20), R(20));
+        using (var dot = new SolidBrush(col))
+            g.FillEllipse(dot, kx - R(5), t.Y + t.Height / 2f - R(5), R(10), R(10));
     }
 
     protected override void PaintContent(Graphics g)
     {
         using var white = new SolidBrush(Color.White);
         using var gray = new SolidBrush(Color.FromArgb(170, 170, 175));
-        var accent = Fx.AccentLight();
         int pad = R(16);
 
-        // Netzwerk
-        g.DrawString(L.T("Netzwerk", "Network"), Big, white, new RectangleF(pad, pad - R(2), Width - 2 * pad - R(40), R(24)), Fx.LeftEllipsis);
+        // ---- Medien ----
+        if (_media is { } m)
+        {
+            var c = _mediaCard;
+            Fx.FillRound(g, Color.FromArgb(_hover == 8 ? 30 : 20, 255, 255, 255), c, R(6));
+            var cov = new Rectangle(c.X + R(10), c.Y + R(10), R(64), R(64));
+            if (m.Cover != null)
+            {
+                var old = g.InterpolationMode;
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.DrawImage(m.Cover, cov);
+                g.InterpolationMode = old;
+            }
+            else
+            {
+                Fx.FillRound(g, Color.FromArgb(40, 255, 255, 255), cov, R(4));
+                g.DrawString("", Glyph16, white, cov, Fx.Center);
+            }
+            int tx = cov.Right + R(12), tw = c.Right - R(10) - tx;
+            g.DrawString(m.Title, TextFont, white, new RectangleF(tx, c.Y + R(10), tw, R(18)), Fx.LeftEllipsis);
+            var sub = m.App.Length > 0 && m.Artist.Length > 0 ? $"{m.Artist} · {m.App}" : m.Artist + m.App;
+            g.DrawString(sub, TextFont, gray, new RectangleF(tx, c.Y + R(28), tw, R(18)), Fx.LeftEllipsis);
+            void Btn(Rectangle r, string glyph, bool hover, bool enabled)
+            {
+                if (hover && enabled) Fx.FillRound(g, Color.FromArgb(30, 255, 255, 255), r, R(4));
+                using var b = new SolidBrush(enabled ? Color.White : Color.FromArgb(110, 110, 115));
+                g.DrawString(glyph, GlyphFont, b, r, Fx.Center);
+            }
+            Btn(_mPrev, "", _hover == 5, m.CanPrev);
+            Btn(_mPlay, m.Playing ? "" : "", _hover == 6, true);
+            Btn(_mNext, "", _hover == 7, m.CanNext);
+        }
+
+        // ---- Netzwerk ----
+        g.DrawString(L.T("Netzwerk", "Network"), Big, white, new RectangleF(pad, _netHeadY - R(2), Width - 2 * pad - R(40), R(24)), Fx.LeftEllipsis);
         if (_hover == 3) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _netGear, R(4));
-        g.DrawString("\uE713", GlyphFont, white, _netGear, Fx.Center);
+        g.DrawString("", GlyphFont, white, _netGear, Fx.Center);
         {
             var r = _netRow;
             Fx.FillRound(g, Color.FromArgb(_hover == 4 ? 30 : 18, 255, 255, 255), r, R(6));
-            string glyph = _net == null ? "\uF384" : _net.Wlan ? "\uE701" : "\uE839";
+            string glyph = _net == null ? "" : _net.Wlan ? "" : "";
             g.DrawString(glyph, Glyph16, white, new Rectangle(r.X + R(8), r.Y, R(32), r.Height), Fx.Center);
             int tx = r.X + R(48), tw = r.Width - R(56);
             if (_net == null)
-            {
-                g.DrawString(L.T("Nicht verbunden", "Not connected"), TextFont, white,
-                    new RectangleF(tx, r.Y, tw, r.Height), Fx.LeftEllipsis);
-            }
+                g.DrawString(L.T("Nicht verbunden", "Not connected"), TextFont, white, new RectangleF(tx, r.Y, tw, r.Height), Fx.LeftEllipsis);
             else
             {
                 g.DrawString(_net.Name, TextFont, white, new RectangleF(tx, r.Y + R(6), tw, R(18)), Fx.LeftEllipsis);
@@ -215,32 +359,50 @@ internal sealed class SoundFlyout : BarFlyout
             }
         }
 
+        // ---- Gesamtlautstärke ----
         g.DrawString(L.T("Lautstärke", "Volume"), Big, white, new RectangleF(pad, _volHeadY, Width - 2 * pad, R(24)), Fx.LeftEllipsis);
-
-        // Stumm-Knopf
         if (_hover == 0) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _mute, R(4));
         g.DrawString(Audio.Glyph(_state), Glyph16, white, _mute, Fx.Center);
-
-        // Regler
         float level = _state?.level ?? 0f;
-        bool muted = _state?.muted ?? true;
-        var t = _track;
-        var line = new RectangleF(t.X, t.Y + t.Height / 2f - R(2), t.Width, R(4));
-        Fx.FillRound(g, Color.FromArgb(90, 255, 255, 255), line, R(2));
-        Fx.FillRound(g, muted ? Color.FromArgb(150, 150, 150) : accent, line with { Width = t.Width * level }, R(2));
-        float kx = t.X + t.Width * level;
-        using (var knob = new SolidBrush(Color.FromArgb(69, 69, 69)))
-            g.FillEllipse(knob, kx - R(10), t.Y + t.Height / 2f - R(10), R(20), R(20));
-        using (var dot = new SolidBrush(muted ? Color.FromArgb(150, 150, 150) : accent))
-            g.FillEllipse(dot, kx - R(5), t.Y + t.Height / 2f - R(5), R(10), R(10));
+        DrawSlider(g, _track, level, _state?.muted ?? true);
         g.DrawString(_state == null ? "–" : $"{Math.Round(level * 100)}", Big, white,
-            new RectangleF(t.Right + R(8), _mute.Y, R(44), _mute.Height), Fx.Center);
+            new RectangleF(_track.Right + R(8), _mute.Y, R(44), _mute.Height), Fx.Center);
 
-        // Geräte
+        // ---- Apps ----
+        if (_appRows.Count > 0)
+        {
+            g.DrawString(L.T("Apps", "Apps"), TextFont, gray, new RectangleF(pad, _appsHeadY, Width - 2 * pad, R(22)), Fx.LeftEllipsis);
+            for (int i = 0; i < _appRows.Count && i < _apps.Count; i++)
+            {
+                var a = _apps[i];
+                var (icon, track) = _appRows[i];
+                if (_hover == 100 + i) Fx.FillRound(g, Color.FromArgb(26, 255, 255, 255), Rectangle.Inflate(icon, R(4), R(4)), R(4));
+                var ib = AppIcon(a);
+                var inner = Rectangle.Inflate(icon, -R(4), -R(4));
+                if (ib != null) g.DrawImage(ib, inner);
+                else g.DrawString(a.Pid == 0 ? "" : "", GlyphFont, white, icon, Fx.Center);
+                if (a.Muted)
+                {
+                    using var bg = new SolidBrush(Color.FromArgb(200, 40, 40, 44));
+                    var badge = new Rectangle(icon.Right - R(12), icon.Bottom - R(12), R(14), R(14));
+                    g.FillEllipse(bg, badge);
+                    using var small = new Font(GlyphFont.FontFamily, MathF.Round(9f * S), GraphicsUnit.Pixel);
+                    g.DrawString("", small, white, badge, Fx.Center);
+                }
+                g.DrawString(a.Name, TextFont, a.Muted ? gray : white,
+                    new RectangleF(icon.Right + R(10), icon.Y, track.X - icon.Right - R(20), icon.Height), Fx.LeftEllipsis);
+                DrawSlider(g, track, a.Level, a.Muted);
+                g.DrawString($"{Math.Round(a.Level * 100)}", TextFont, a.Muted ? gray : white,
+                    new RectangleF(track.Right + R(6), icon.Y, R(38), icon.Height), Fx.Center);
+            }
+        }
+
+        // ---- Geräte ----
         if (_devices.Count > 0)
         {
+            var accent = Fx.AccentLight();
             g.DrawString(L.T("Ausgabegerät", "Output device"), TextFont, gray,
-                new RectangleF(pad, _devices[0].rect.Y - R(26), Width - 2 * pad, R(22)), Fx.LeftEllipsis);
+                new RectangleF(pad, _devHeadY, Width - 2 * pad, R(22)), Fx.LeftEllipsis);
             for (int i = 0; i < _devices.Count; i++)
             {
                 var (d, r) = _devices[i];
@@ -271,36 +433,61 @@ internal sealed class SoundFlyout : BarFlyout
         if (_quick.Contains(p)) return 2;
         if (_netGear.Contains(p)) return 3;
         if (_netRow.Contains(p)) return 4;
+        if (_media != null)
+        {
+            if (_mPrev.Contains(p)) return 5;
+            if (_mPlay.Contains(p)) return 6;
+            if (_mNext.Contains(p)) return 7;
+            if (_mediaCard.Contains(p)) return 8;
+        }
         for (int i = 0; i < _devices.Count; i++) if (_devices[i].rect.Contains(p)) return 10 + i;
+        for (int i = 0; i < _appRows.Count; i++) if (Rectangle.Inflate(_appRows[i].icon, R(4), R(4)).Contains(p)) return 100 + i;
         return -1;
     }
 
-    private bool OnTrack(Point p) => Rectangle.Inflate(_track, R(10), R(14)).Contains(p);
-
-    private void SetFromX(int x)
+    /// <summary>Welcher Regler liegt unter dem Punkt? -1 = gesamt, 0.. = App, int.MinValue = keiner.</summary>
+    private int SliderAt(Point p)
     {
-        float level = Math.Clamp((x - _track.X) / (float)_track.Width, 0f, 1f);
+        if (Rectangle.Inflate(_track, R(10), R(14)).Contains(p)) return -1;
+        for (int i = 0; i < _appRows.Count; i++)
+            if (Rectangle.Inflate(_appRows[i].track, R(10), R(10)).Contains(p)) return i;
+        return int.MinValue;
+    }
+
+    private void SetFromX(int slider, int x)
+    {
+        var t = slider == -1 ? _track : _appRows[slider].track;
+        float level = Math.Clamp((x - t.X) / (float)t.Width, 0f, 1f);
         level = (float)Math.Round(level * 100) / 100f;
-        Audio.SetLevel(level);
-        _state = (level, level <= 0);
+        if (slider == -1)
+        {
+            Audio.SetLevel(level);
+            _state = (level, level <= 0);
+        }
+        else if (slider < _apps.Count)
+        {
+            var a = _apps[slider];
+            Audio.SetAppLevel(a.Pid, level);
+            _apps[slider] = a with { Level = level, Muted = level <= 0 && a.Muted };
+        }
         Invalidate();
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Left && OnTrack(e.Location))
-        {
-            _dragging = true;
-            Capture = true;
-            SetFromX(e.X);
-        }
+        if (e.Button != MouseButtons.Left) return;
+        int s = SliderAt(e.Location);
+        if (s == int.MinValue) return;
+        _drag = s;
+        Capture = true;
+        SetFromX(s, e.X);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_dragging) { SetFromX(e.X); return; }
+        if (_drag != int.MinValue) { SetFromX(_drag, e.X); return; }
         int i = HitIndex(e.Location);
         if (i != _hover) { _hover = i; Invalidate(); }
     }
@@ -314,15 +501,26 @@ internal sealed class SoundFlyout : BarFlyout
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
-        Audio.Step(e.Delta / 120);
-        _state = Audio.Get();
+        int s = SliderAt(e.Location);
+        if (s >= 0 && s < _apps.Count)
+        {
+            var a = _apps[s];
+            float level = Math.Clamp((float)Math.Round(a.Level * 50 + e.Delta / 120) / 50f, 0f, 1f);
+            Audio.SetAppLevel(a.Pid, level);
+            _apps[s] = a with { Level = level };
+        }
+        else
+        {
+            Audio.Step(e.Delta / 120);
+            _state = Audio.Get();
+        }
         Invalidate();
     }
 
-    protected override void OnMouseUp(MouseEventArgs e)
+    protected override async void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (_dragging) { _dragging = false; Capture = false; return; }
+        if (_drag != int.MinValue) { _drag = int.MinValue; Capture = false; return; }
         if (e.Button != MouseButtons.Left) return;
         int i = HitIndex(e.Location);
         switch (i)
@@ -345,6 +543,29 @@ internal sealed class SoundFlyout : BarFlyout
                 CloseFlyout();
                 Open("ms-settings:network");
                 break;
+            case 5:
+                await Media.PreviousAsync();
+                await Task.Delay(250);
+                await RefreshMedia();
+                break;
+            case 6:
+                if (_media != null) _media = _media with { Playing = !_media.Playing };
+                Invalidate();
+                await Media.PlayPauseAsync();
+                break;
+            case 7:
+                await Media.NextAsync();
+                await Task.Delay(250);
+                await RefreshMedia();
+                break;
+            case >= 100 when i - 100 < _apps.Count:
+            {
+                var a = _apps[i - 100];
+                Audio.SetAppMute(a.Pid, !a.Muted);
+                _apps[i - 100] = a with { Muted = !a.Muted };
+                Invalidate();
+                break;
+            }
             case >= 10 when i - 10 < _devices.Count:
                 var dev = _devices[i - 10].dev;
                 if (!dev.IsDefault && Audio.SetDefault(dev.Id))
@@ -353,7 +574,8 @@ internal sealed class SoundFlyout : BarFlyout
                     for (int k = 0; k < _devices.Count; k++)
                         _devices[k] = (_devices[k].dev with { IsDefault = k == i - 10 }, _devices[k].rect);
                     _state = Audio.Get();
-                    Invalidate();
+                    _apps = Audio.Apps();
+                    Rebuild();
                 }
                 break;
         }
