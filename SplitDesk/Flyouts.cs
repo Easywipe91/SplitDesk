@@ -321,17 +321,17 @@ internal sealed class SoundFlyout : BarFlyout
             else
             {
                 Fx.FillRound(g, Color.FromArgb(40, 255, 255, 255), cov, R(4));
-                g.DrawString("", Glyph16, white, cov, Fx.Center);
+                Txt.Draw(g, "", Glyph16, white, cov, Fx.Center);
             }
             int tx = cov.Right + R(12), tw = c.Right - R(10) - tx;
-            g.DrawString(m.Title, TextFont, white, new RectangleF(tx, c.Y + R(10), tw, R(18)), Fx.LeftEllipsis);
+            Txt.Draw(g, m.Title, TextFont, white, new RectangleF(tx, c.Y + R(10), tw, R(18)), Fx.LeftEllipsis);
             var sub = m.App.Length > 0 && m.Artist.Length > 0 ? $"{m.Artist} · {m.App}" : m.Artist + m.App;
-            g.DrawString(sub, TextFont, gray, new RectangleF(tx, c.Y + R(28), tw, R(18)), Fx.LeftEllipsis);
+            Txt.Draw(g, sub, TextFont, gray, new RectangleF(tx, c.Y + R(28), tw, R(18)), Fx.LeftEllipsis);
             void Btn(Rectangle r, string glyph, bool hover, bool enabled)
             {
                 if (hover && enabled) Fx.FillRound(g, Color.FromArgb(30, 255, 255, 255), r, R(4));
                 using var b = new SolidBrush(enabled ? Color.White : Color.FromArgb(110, 110, 115));
-                g.DrawString(glyph, GlyphFont, b, r, Fx.Center);
+                Txt.Draw(g, glyph, GlyphFont, b, r, Fx.Center);
             }
             Btn(_mPrev, "", _hover == 5, m.CanPrev);
             Btn(_mPlay, m.Playing ? "" : "", _hover == 6, true);
@@ -339,43 +339,43 @@ internal sealed class SoundFlyout : BarFlyout
         }
 
         // ---- Netzwerk ----
-        g.DrawString(L.T("Netzwerk", "Network"), Big, white, new RectangleF(pad, _netHeadY - R(2), Width - 2 * pad - R(40), R(24)), Fx.LeftEllipsis);
+        Txt.Draw(g, L.T("Netzwerk", "Network"), Big, white, new RectangleF(pad, _netHeadY - R(2), Width - 2 * pad - R(40), R(24)), Fx.LeftEllipsis);
         if (_hover == 3) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _netGear, R(4));
-        g.DrawString("", GlyphFont, white, _netGear, Fx.Center);
+        Txt.Draw(g, "", GlyphFont, white, _netGear, Fx.Center);
         {
             var r = _netRow;
             Fx.FillRound(g, Color.FromArgb(_hover == 4 ? 30 : 18, 255, 255, 255), r, R(6));
             string glyph = _net == null ? "" : _net.Wlan ? "" : "";
-            g.DrawString(glyph, Glyph16, white, new Rectangle(r.X + R(8), r.Y, R(32), r.Height), Fx.Center);
+            Txt.Draw(g, glyph, Glyph16, white, new Rectangle(r.X + R(8), r.Y, R(32), r.Height), Fx.Center);
             int tx = r.X + R(48), tw = r.Width - R(56);
             if (_net == null)
-                g.DrawString(L.T("Nicht verbunden", "Not connected"), TextFont, white, new RectangleF(tx, r.Y, tw, r.Height), Fx.LeftEllipsis);
+                Txt.Draw(g, L.T("Nicht verbunden", "Not connected"), TextFont, white, new RectangleF(tx, r.Y, tw, r.Height), Fx.LeftEllipsis);
             else
             {
-                g.DrawString(_net.Name, TextFont, white, new RectangleF(tx, r.Y + R(6), tw, R(18)), Fx.LeftEllipsis);
+                Txt.Draw(g, _net.Name, TextFont, white, new RectangleF(tx, r.Y + R(6), tw, R(18)), Fx.LeftEllipsis);
                 var status = (_net.Internet ? L.T("Verbunden, Internet", "Connected, internet")
                                             : L.T("Verbunden, kein Internet", "Connected, no internet"))
                              + (_net.SpeedBps > 0 ? " · " + Net.Speed(_net.SpeedBps) : "")
                              + (_net.Ip.Length > 0 ? " · " + _net.Ip : "");
-                g.DrawString(status, TextFont, gray, new RectangleF(tx, r.Y + R(24), tw, R(18)), Fx.LeftEllipsis);
+                Txt.Draw(g, status, TextFont, gray, new RectangleF(tx, r.Y + R(24), tw, R(18)), Fx.LeftEllipsis);
                 if (_rate.Length > 0)
-                    g.DrawString(_rate, TextFont, gray, new RectangleF(tx, r.Y + R(42), tw, R(18)), Fx.LeftEllipsis);
+                    Txt.Draw(g, _rate, TextFont, gray, new RectangleF(tx, r.Y + R(42), tw, R(18)), Fx.LeftEllipsis);
             }
         }
 
         // ---- Gesamtlautstärke ----
-        g.DrawString(L.T("Lautstärke", "Volume"), Big, white, new RectangleF(pad, _volHeadY, Width - 2 * pad, R(24)), Fx.LeftEllipsis);
+        Txt.Draw(g, L.T("Lautstärke", "Volume"), Big, white, new RectangleF(pad, _volHeadY, Width - 2 * pad, R(24)), Fx.LeftEllipsis);
         if (_hover == 0) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _mute, R(4));
-        g.DrawString(Audio.Glyph(_state), Glyph16, white, _mute, Fx.Center);
+        Txt.Draw(g, Audio.Glyph(_state), Glyph16, white, _mute, Fx.Center);
         float level = _state?.level ?? 0f;
         DrawSlider(g, _track, level, _state?.muted ?? true);
-        g.DrawString(_state == null ? "–" : $"{Math.Round(level * 100)}", Big, white,
+        Txt.Draw(g, _state == null ? "–" : $"{Math.Round(level * 100)}", Big, white,
             new RectangleF(_track.Right + R(8), _mute.Y, R(44), _mute.Height), Fx.Center);
 
         // ---- Apps ----
         if (_appRows.Count > 0)
         {
-            g.DrawString(L.T("Apps", "Apps"), TextFont, gray, new RectangleF(pad, _appsHeadY, Width - 2 * pad, R(22)), Fx.LeftEllipsis);
+            Txt.Draw(g, L.T("Apps", "Apps"), TextFont, gray, new RectangleF(pad, _appsHeadY, Width - 2 * pad, R(22)), Fx.LeftEllipsis);
             for (int i = 0; i < _appRows.Count && i < _apps.Count; i++)
             {
                 var a = _apps[i];
@@ -384,19 +384,19 @@ internal sealed class SoundFlyout : BarFlyout
                 var ib = AppIcon(a);
                 var inner = Rectangle.Inflate(icon, -R(4), -R(4));
                 if (ib != null) g.DrawImage(ib, inner);
-                else g.DrawString(a.Pid == 0 ? "" : "", GlyphFont, white, icon, Fx.Center);
+                else Txt.Draw(g, a.Pid == 0 ? "" : "", GlyphFont, white, icon, Fx.Center);
                 if (a.Muted)
                 {
                     using var bg = new SolidBrush(Color.FromArgb(200, 40, 40, 44));
                     var badge = new Rectangle(icon.Right - R(12), icon.Bottom - R(12), R(14), R(14));
                     g.FillEllipse(bg, badge);
                     using var small = new Font(GlyphFont.FontFamily, MathF.Round(9f * S), GraphicsUnit.Pixel);
-                    g.DrawString("", small, white, badge, Fx.Center);
+                    Txt.Draw(g, "", small, white, badge, Fx.Center);
                 }
-                g.DrawString(a.Name, TextFont, a.Muted ? gray : white,
+                Txt.Draw(g, a.Name, TextFont, a.Muted ? gray : white,
                     new RectangleF(icon.Right + R(10), icon.Y, track.X - icon.Right - R(20), icon.Height), Fx.LeftEllipsis);
                 DrawSlider(g, track, a.Level, a.Muted);
-                g.DrawString($"{Math.Round(a.Level * 100)}", TextFont, a.Muted ? gray : white,
+                Txt.Draw(g, $"{Math.Round(a.Level * 100)}", TextFont, a.Muted ? gray : white,
                     new RectangleF(track.Right + R(6), icon.Y, R(38), icon.Height), Fx.Center);
             }
         }
@@ -405,7 +405,7 @@ internal sealed class SoundFlyout : BarFlyout
         if (_devices.Count > 0)
         {
             var accent = Fx.AccentLight();
-            g.DrawString(L.T("Ausgabegerät", "Output device"), TextFont, gray,
+            Txt.Draw(g, L.T("Ausgabegerät", "Output device"), TextFont, gray,
                 new RectangleF(pad, _devHeadY, Width - 2 * pad, R(22)), Fx.LeftEllipsis);
             for (int i = 0; i < _devices.Count; i++)
             {
@@ -414,8 +414,8 @@ internal sealed class SoundFlyout : BarFlyout
                 else if (_hover == 10 + i) Fx.FillRound(g, Color.FromArgb(18, 255, 255, 255), r, R(4));
                 if (d.IsDefault)
                     Fx.FillRound(g, accent, new RectangleF(r.X, r.Y + r.Height / 2f - R(8), R(3), R(16)), R(1.5f));
-                g.DrawString("", GlyphFont, white, new Rectangle(r.X + R(10), r.Y, R(20), r.Height), Fx.Center);
-                g.DrawString(d.Name, TextFont, white, new RectangleF(r.X + R(40), r.Y, r.Width - R(48), r.Height), Fx.LeftEllipsis);
+                Txt.Draw(g, "", GlyphFont, white, new Rectangle(r.X + R(10), r.Y, R(20), r.Height), Fx.Center);
+                Txt.Draw(g, d.Name, TextFont, white, new RectangleF(r.X + R(40), r.Y, r.Width - R(48), r.Height), Fx.LeftEllipsis);
             }
         }
 
@@ -426,8 +426,8 @@ internal sealed class SoundFlyout : BarFlyout
     private void Button(Graphics g, Rectangle r, string glyph, string text, bool hover, Brush white)
     {
         Fx.FillRound(g, Color.FromArgb(hover ? 34 : 20, 255, 255, 255), r, R(4));
-        g.DrawString(glyph, GlyphFont, white, new Rectangle(r.X + R(8), r.Y, R(18), r.Height), Fx.Center);
-        g.DrawString(text, TextFont, white, new RectangleF(r.X + R(30), r.Y, r.Width - R(34), r.Height), Fx.LeftEllipsis);
+        Txt.Draw(g, glyph, GlyphFont, white, new Rectangle(r.X + R(8), r.Y, R(18), r.Height), Fx.Center);
+        Txt.Draw(g, text, TextFont, white, new RectangleF(r.X + R(30), r.Y, r.Width - R(34), r.Height), Fx.LeftEllipsis);
     }
 
     private int HitIndex(Point p)
@@ -713,18 +713,18 @@ internal sealed class CalendarFlyout : BarFlyout
         int pad = R(16);
 
         // ---- Mitteilungen ----
-        g.DrawString(L.T("Mitteilungen", "Notifications"), Big, white,
+        Txt.Draw(g, L.T("Mitteilungen", "Notifications"), Big, white,
             new RectangleF(_notesHead.X, _notesHead.Y, _notesHead.Width - R(110), _notesHead.Height), Fx.LeftEllipsis);
         if (!_clearAll.IsEmpty)
         {
             if (_hover == 4) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _clearAll, R(4));
             using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
-            g.DrawString(L.T("Alle löschen", "Clear all"), TextFont, light,
+            Txt.Draw(g, L.T("Alle löschen", "Clear all"), TextFont, light,
                 new RectangleF(_clearAll.X, _clearAll.Y, _clearAll.Width - R(8), _clearAll.Height), right);
         }
         if (_notes.Count == 0)
         {
-            g.DrawString(_notesOk ? L.T("Keine neuen Mitteilungen", "No new notifications")
+            Txt.Draw(g, _notesOk ? L.T("Keine neuen Mitteilungen", "No new notifications")
                                   : L.T("Mitteilungen nicht verfügbar (Datenschutz → Benachrichtigungen)",
                                         "Notifications not available (Privacy → Notifications)"),
                 TextFont, gray, new RectangleF(_notesArea.X, _notesArea.Y, _notesArea.Width, R(40)), Fx.Center);
@@ -738,30 +738,30 @@ internal sealed class CalendarFlyout : BarFlyout
             Fx.FillRound(g, Color.FromArgb(_hover == 100 + i || _hover == 200 + i ? 30 : 18, 255, 255, 255), card, R(6));
             var icon = new Rectangle(card.X + R(10), card.Y + R(10), R(16), R(16));
             if (n.Icon != null) g.DrawImage(n.Icon, icon);
-            else g.DrawString("", GlyphFont, white, icon, Fx.Center);
-            g.DrawString(n.App, TextFont, gray,
+            else Txt.Draw(g, "", GlyphFont, white, icon, Fx.Center);
+            Txt.Draw(g, n.App, TextFont, gray,
                 new RectangleF(icon.Right + R(8), card.Y + R(6), card.Width - R(130), R(24)), Fx.LeftEllipsis);
             if (_hover == 100 + i || _hover == 200 + i)
             {
                 if (_hover == 200 + i) Fx.FillRound(g, Color.FromArgb(30, 255, 255, 255), close, R(4));
-                g.DrawString("", GlyphFont, white, close, Fx.Center);
+                Txt.Draw(g, "", GlyphFont, white, close, Fx.Center);
             }
             else
             {
                 using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
-                g.DrawString(Ago(n.Time), TextFont, gray,
+                Txt.Draw(g, Ago(n.Time), TextFont, gray,
                     new RectangleF(card.Right - R(110), card.Y + R(6), R(100), R(24)), right);
             }
-            g.DrawString(n.Title, _bold, white,
+            Txt.Draw(g, n.Title, _bold, white,
                 new RectangleF(card.X + R(10), card.Y + R(32), card.Width - R(20), R(20)), Fx.LeftEllipsis);
             if (n.Body.Length > 0)
-                g.DrawString(n.Body, TextFont, light,
+                Txt.Draw(g, n.Body, TextFont, light,
                     new RectangleF(card.X + R(10), card.Y + R(51), card.Width - R(20), R(20)), Fx.LeftEllipsis);
         }
         if (_notes.Count > _cards.Count && _cards.Count > 0)
         {
             var last = _cards[^1].card;
-            g.DrawString($"{_scroll + 1}–{_scroll + _cards.Count} / {_notes.Count}", TextFont, gray,
+            Txt.Draw(g, $"{_scroll + 1}–{_scroll + _cards.Count} / {_notes.Count}", TextFont, gray,
                 new RectangleF(last.X, last.Bottom, last.Width, R(8) + R(4)), Fx.Center);
         }
 
@@ -769,16 +769,16 @@ internal sealed class CalendarFlyout : BarFlyout
             g.DrawLine(pen, 0, _notesArea.Bottom + R(4), Width, _notesArea.Bottom + R(4));
 
         // ---- Kalender ----
-        g.DrawString(DateTime.Today.ToString("D", culture), Big, white,
+        Txt.Draw(g, DateTime.Today.ToString("D", culture), Big, white,
             new RectangleF(pad, _title.Y - R(34), Width - 2 * pad, R(26)), Fx.LeftEllipsis);
 
         if (_hover == 2) Fx.FillRound(g, Color.FromArgb(18, 255, 255, 255), _title, R(4));
-        g.DrawString(_month.ToString("Y", culture), _head, white,
+        Txt.Draw(g, _month.ToString("Y", culture), _head, white,
             new RectangleF(_title.X + R(4), _title.Y, _title.Width - R(4), _title.Height), Fx.LeftEllipsis);
         if (_hover == 0) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _prev, R(4));
         if (_hover == 1) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _next, R(4));
-        g.DrawString("", GlyphFont, white, _prev, Fx.Center); // nach oben = vorheriger Monat
-        g.DrawString("", GlyphFont, white, _next, Fx.Center);
+        Txt.Draw(g, "", GlyphFont, white, _prev, Fx.Center); // nach oben = vorheriger Monat
+        Txt.Draw(g, "", GlyphFont, white, _next, Fx.Center);
 
         int cell = _grid.Width / 7;
         var first = culture.DateTimeFormat.FirstDayOfWeek;
@@ -786,7 +786,7 @@ internal sealed class CalendarFlyout : BarFlyout
         {
             var day = (DayOfWeek)(((int)first + c) % 7);
             var name = culture.DateTimeFormat.GetShortestDayName(day);
-            g.DrawString(name, TextFont, white, new Rectangle(_grid.X + c * cell, _grid.Y, cell, cell), Fx.Center);
+            Txt.Draw(g, name, TextFont, white, new Rectangle(_grid.X + c * cell, _grid.Y, cell, cell), Fx.Center);
         }
 
         int offset = ((int)_month.DayOfWeek - (int)first + 7) % 7;
@@ -802,15 +802,15 @@ internal sealed class CalendarFlyout : BarFlyout
                 using var b = new SolidBrush(accent);
                 g.FillEllipse(b, r.X + (cell - sz) / 2f, r.Y + (cell - sz) / 2f, sz, sz);
                 using var dark = new SolidBrush(Color.Black);
-                g.DrawString(d.Day.ToString(culture), TextFont, dark, r, Fx.Center);
+                Txt.Draw(g, d.Day.ToString(culture), TextFont, dark, r, Fx.Center);
             }
             else
-                g.DrawString(d.Day.ToString(culture), TextFont, inMonth ? white : gray, r, Fx.Center);
+                Txt.Draw(g, d.Day.ToString(culture), TextFont, inMonth ? white : gray, r, Fx.Center);
         }
 
         Fx.FillRound(g, Color.FromArgb(_hover == 3 ? 34 : 20, 255, 255, 255), _notify, R(4));
-        g.DrawString("", GlyphFont, white, new Rectangle(_notify.X + R(8), _notify.Y, R(18), _notify.Height), Fx.Center);
-        g.DrawString(L.T("Windows-Mitteilungscenter", "Windows notification center"), TextFont, white,
+        Txt.Draw(g, "", GlyphFont, white, new Rectangle(_notify.X + R(8), _notify.Y, R(18), _notify.Height), Fx.Center);
+        Txt.Draw(g, L.T("Windows-Mitteilungscenter", "Windows notification center"), TextFont, white,
             new RectangleF(_notify.X + R(30), _notify.Y, _notify.Width - R(34), _notify.Height), Fx.LeftEllipsis);
     }
 

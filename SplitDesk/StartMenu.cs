@@ -352,8 +352,16 @@ internal sealed class StartMenu : BarFlyout
 
         // Windows-Startmenü
         DrawRowBg(g, _winStart, _hover == -10, false);
-        g.DrawString("", _icon24, white, new Rectangle(_winStart.X + R(6), _winStart.Y, R(28), _winStart.Height), Fx.Center);
-        g.DrawString(L.T("Windows-Startmenü", "Windows Start menu"), _itemFont, white,
+        {
+            // Windows-Logo aus vier Feldern
+            int q = R(8), gap = R(2), lx = _winStart.X + R(20) - q - gap / 2, ly = _winStart.Y + _winStart.Height / 2 - q - gap / 2;
+            using var logo = new SolidBrush(accent);
+            g.FillRectangle(logo, lx, ly, q, q);
+            g.FillRectangle(logo, lx + q + gap, ly, q, q);
+            g.FillRectangle(logo, lx, ly + q + gap, q, q);
+            g.FillRectangle(logo, lx + q + gap, ly + q + gap, q, q);
+        }
+        Txt.Draw(g, L.T("Windows-Startmenü", "Windows Start menu"), _itemFont, white,
             new RectangleF(_winStart.X + R(44), _winStart.Y, _winStart.Width - R(48), _winStart.Height), Fx.LeftEllipsis);
         using (var pen = new Pen(Color.FromArgb(50, 255, 255, 255)))
         {
@@ -371,7 +379,7 @@ internal sealed class StartMenu : BarFlyout
             DrawRowBg(g, r, _hover == i, ri == _sel);
             var ic = new Rectangle(r.X + R(8), r.Y + (r.Height - R(24)) / 2, R(24), R(24));
             if (row.Glyph != null)
-                g.DrawString(row.Glyph, Glyph16, white, ic, Fx.Center);
+                Txt.Draw(g, row.Glyph, Glyph16, white, ic, Fx.Center);
             else if (IconFor(row.Launch) is { } bmp)
             {
                 var old = g.InterpolationMode;
@@ -379,7 +387,7 @@ internal sealed class StartMenu : BarFlyout
                 g.DrawImage(bmp, ic);
                 g.InterpolationMode = old;
             }
-            g.DrawString(row.Name, _itemFont, white, new RectangleF(r.X + R(44), r.Y, r.Width - R(52), r.Height), Fx.LeftEllipsis);
+            Txt.Draw(g, row.Name, _itemFont, white, new RectangleF(r.X + R(44), r.Y, r.Width - R(52), r.Height), Fx.LeftEllipsis);
         }
         if (_dragging && _dropAt >= 0)
         {
@@ -389,7 +397,7 @@ internal sealed class StartMenu : BarFlyout
             g.DrawLine(pen, _list.X + R(6), ly, _list.Right - R(6), ly);
         }
         if (_mode == Mode.Search && _rows.Count == 0)
-            g.DrawString(L.T("Keine Treffer", "No results"), TextFont, gray, _list, Fx.Center);
+            Txt.Draw(g, L.T("Keine Treffer", "No results"), TextFont, gray, _list, Fx.Center);
 
         // Bildlaufleiste
         if (_rows.Count > _visibleRows)
@@ -402,9 +410,9 @@ internal sealed class StartMenu : BarFlyout
 
         // Alle Programme / Zurück
         DrawRowBg(g, _allBtn, _hover == -11, false);
-        g.DrawString(_mode == Mode.Pins ? "" : "", GlyphFont, white,
+        Txt.Draw(g, _mode == Mode.Pins ? "" : "", GlyphFont, white,
             new Rectangle(_allBtn.X + R(8), _allBtn.Y, R(24), _allBtn.Height), Fx.Center);
-        g.DrawString(_mode == Mode.Pins ? L.T("Alle Programme", "All programs") : L.T("Zurück", "Back"), _itemFont, white,
+        Txt.Draw(g, _mode == Mode.Pins ? L.T("Alle Programme", "All programs") : L.T("Zurück", "Back"), _itemFont, white,
             new RectangleF(_allBtn.X + R(44), _allBtn.Y, _allBtn.Width - R(48), _allBtn.Height), Fx.LeftEllipsis);
 
         // Suche
@@ -414,18 +422,18 @@ internal sealed class StartMenu : BarFlyout
         if (_query.Length == 0)
         {
             using var ph = new Font(TextFont, FontStyle.Italic);
-            g.DrawString(L.T("Programme und Einstellungen durchsuchen", "Search programs and settings"), ph, gray, textRect, Fx.LeftEllipsis);
+            Txt.Draw(g, L.T("Programme und Einstellungen durchsuchen", "Search programs and settings"), ph, gray, textRect, Fx.LeftEllipsis);
         }
         else
         {
-            g.DrawString(_query, _itemFont, white, textRect, Fx.LeftEllipsis);
+            Txt.Draw(g, _query, _itemFont, white, textRect, Fx.LeftEllipsis);
             // Schreibmarke
             var size = g.MeasureString(_query, _itemFont, (int)textRect.Width, StringFormat.GenericTypographic);
             float cx = Math.Min(textRect.Right, textRect.X + size.Width + R(2));
             using var pen = new Pen(Color.White);
             g.DrawLine(pen, cx, _search.Y + R(9), cx, _search.Bottom - R(9));
         }
-        g.DrawString("", GlyphFont, white, new Rectangle(_search.Right - R(32), _search.Y, R(28), _search.Height), Fx.Center);
+        Txt.Draw(g, "", GlyphFont, white, new Rectangle(_search.Right - R(32), _search.Y, R(28), _search.Height), Fx.Center);
 
         // Rechte Spalte
         for (int i = 0; i < _side.Count; i++)
@@ -442,19 +450,19 @@ internal sealed class StartMenu : BarFlyout
             int tx = r.X + R(12);
             if (e.Glyph != null)
             {
-                g.DrawString(e.Glyph, Glyph16, white, new Rectangle(r.X + R(8), r.Y, R(24), r.Height), Fx.Center);
+                Txt.Draw(g, e.Glyph, Glyph16, white, new Rectangle(r.X + R(8), r.Y, R(24), r.Height), Fx.Center);
                 tx = r.X + R(40);
             }
-            g.DrawString(e.Text, _itemFont, white, new RectangleF(tx, r.Y, r.Right - tx - R(6), r.Height), Fx.LeftEllipsis);
+            Txt.Draw(g, e.Text, _itemFont, white, new RectangleF(tx, r.Y, r.Right - tx - R(6), r.Height), Fx.LeftEllipsis);
         }
         if (!_power)
         {
             DrawRowBg(g, _powerBtn, _hoverSide == 1000, false);
             Fx.DrawRound(g, Color.FromArgb(50, 255, 255, 255), _powerBtn, R(5));
-            g.DrawString("", GlyphFont, white, new Rectangle(_powerBtn.X + R(8), _powerBtn.Y, R(24), _powerBtn.Height), Fx.Center);
-            g.DrawString(L.T("Herunterfahren", "Shut down"), _itemFont, white,
+            Txt.Draw(g, "", GlyphFont, white, new Rectangle(_powerBtn.X + R(8), _powerBtn.Y, R(24), _powerBtn.Height), Fx.Center);
+            Txt.Draw(g, L.T("Herunterfahren", "Shut down"), _itemFont, white,
                 new RectangleF(_powerBtn.X + R(40), _powerBtn.Y, _powerBtn.Width - R(70), _powerBtn.Height), Fx.LeftEllipsis);
-            g.DrawString("", GlyphFont, white, new Rectangle(_powerBtn.Right - R(28), _powerBtn.Y, R(20), _powerBtn.Height), Fx.Center);
+            Txt.Draw(g, "", GlyphFont, white, new Rectangle(_powerBtn.Right - R(28), _powerBtn.Y, R(20), _powerBtn.Height), Fx.Center);
         }
     }
 

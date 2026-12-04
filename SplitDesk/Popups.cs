@@ -69,6 +69,7 @@ internal abstract class AcrylicPopup : Form
             _buffer?.Dispose();
             _buffer = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
         }
+        object? pending;
         using (var g = Graphics.FromImage(_buffer))
         {
             g.CompositingMode = CompositingMode.SourceCopy;
@@ -80,8 +81,11 @@ internal abstract class AcrylicPopup : Form
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.TextContrast = 2; // kräftigere, schärfere Kanten (Standard 4)
             Fx.DrawRound(g, Color.FromArgb(36, 255, 255, 255), new RectangleF(0.5f, 0.5f, size.Width - 1, size.Height - 1), R(8));
+            Txt.Begin(g);
             PaintContent(g);
+            pending = Txt.Take(g);
         }
+        Txt.Flush(_buffer, pending);
         e.Graphics.CompositingMode = CompositingMode.SourceCopy;
         e.Graphics.DrawImageUnscaled(_buffer, 0, 0);
     }
@@ -209,7 +213,7 @@ internal sealed class ThumbnailPopup : AcrylicPopup
                 g.DrawImage(_icon, new Rectangle(ix, it.Cell.Y + (titleH - iconSz) / 2, iconSz, iconSz));
             int textRight = it.Cell.Right - R(8) - (i == _hover ? R(28) : 0);
             var textRect = new RectangleF(ix + iconSz + R(8), it.Cell.Y, textRight - (ix + iconSz + R(8)), titleH);
-            g.DrawString(it.Title, TextFont, white, textRect, Fx.LeftEllipsis);
+            Txt.Draw(g, it.Title, TextFont, white, textRect, Fx.LeftEllipsis);
 
             if (it.Thumb == IntPtr.Zero)
                 Fx.FillRound(g, Color.FromArgb(60, 0, 0, 0), it.Box, R(4));
@@ -217,7 +221,7 @@ internal sealed class ThumbnailPopup : AcrylicPopup
             if (i == _hover)
             {
                 if (_hoverClose) Fx.FillRound(g, Color.FromArgb(196, 43, 28), it.Close, R(4));
-                g.DrawString("", GlyphFont, white, it.Close, Fx.Center);
+                Txt.Draw(g, "", GlyphFont, white, it.Close, Fx.Center);
             }
         }
     }
@@ -325,7 +329,7 @@ internal sealed class TrayFlyout : AcrylicPopup
         if (_cells.Count == 0)
         {
             using var gray = new SolidBrush(Color.FromArgb(200, 200, 200));
-            g.DrawString(L.T("Keine weiteren Symbole", "No more icons"), TextFont, gray, ClientRectangle, Fx.Center);
+            Txt.Draw(g, L.T("Keine weiteren Symbole", "No more icons"), TextFont, gray, ClientRectangle, Fx.Center);
             return;
         }
         int sz = R(16);
@@ -542,17 +546,17 @@ internal sealed class MenuPopup : AcrylicPopup
             }
             if (it.Header)
             {
-                g.DrawString(it.Text, _small, gray, new RectangleF(r.X + R(12), r.Y, r.Width - R(12), r.Height), Fx.LeftEllipsis);
+                Txt.Draw(g, it.Text, _small, gray, new RectangleF(r.X + R(12), r.Y, r.Width - R(12), r.Height), Fx.LeftEllipsis);
                 continue;
             }
             if (i == _hover) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), r, R(4));
 
             var iconRect = new Rectangle(r.X + R(12), r.Y + (r.Height - R(16)) / 2, R(16), R(16));
             if (it.Icon != null) g.DrawImage(it.Icon, iconRect);
-            else if (it.Glyph != null) g.DrawString(it.Glyph, _glyph, white, Rectangle.Inflate(iconRect, R(4), R(4)), Fx.Center);
+            else if (it.Glyph != null) Txt.Draw(g, it.Glyph, _glyph, white, Rectangle.Inflate(iconRect, R(4), R(4)), Fx.Center);
 
             var textRect = new RectangleF(iconRect.Right + R(12), r.Y, r.Right - iconRect.Right - R(20), r.Height);
-            g.DrawString(it.Text, it.Bold ? _bold : _itemFont, it.Click != null ? white : gray, textRect, Fx.LeftEllipsis);
+            Txt.Draw(g, it.Text, it.Bold ? _bold : _itemFont, it.Click != null ? white : gray, textRect, Fx.LeftEllipsis);
         }
     }
 
@@ -770,13 +774,13 @@ internal sealed class SnapAssist : AcrylicPopup
     {
         using var white = new SolidBrush(Color.White);
         using var gray = new SolidBrush(Color.FromArgb(190, 190, 195));
-        g.DrawString(L.T("Fenster für die freie Seite wählen  ·  Esc = schließen", "Choose a window for the free side  ·  Esc = close"), TextFont, gray, _header, Fx.LeftEllipsis);
+        Txt.Draw(g, L.T("Fenster für die freie Seite wählen  ·  Esc = schließen", "Choose a window for the free side  ·  Esc = close"), TextFont, gray, _header, Fx.LeftEllipsis);
         for (int i = 0; i < _cells.Count; i++)
         {
             var c = _cells[i];
             if (i == _hover) Fx.FillRound(g, Color.FromArgb(30, 255, 255, 255), c.Bounds, R(6));
             var title = new RectangleF(c.Bounds.X + R(8), c.Bounds.Y, c.Bounds.Width - R(16), R(28));
-            g.DrawString(c.Title, TextFont, white, title, Fx.LeftEllipsis);
+            Txt.Draw(g, c.Title, TextFont, white, title, Fx.LeftEllipsis);
             if (c.Thumb == IntPtr.Zero) Fx.FillRound(g, Color.FromArgb(60, 0, 0, 0), c.Box, R(4));
         }
     }

@@ -488,6 +488,7 @@ internal sealed class SplitTaskbar : Form
             _buffer?.Dispose();
             _buffer = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
         }
+        object? pending;
         using (var g = Graphics.FromImage(_buffer))
         {
             g.CompositingMode = CompositingMode.SourceCopy;
@@ -498,8 +499,11 @@ internal sealed class SplitTaskbar : Form
             g.PixelOffsetMode = PixelOffsetMode.None; // ganze Pixel – Symbole bleiben scharf
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.TextContrast = 2; // kräftigere, schärfere Kanten (Standard 4)
+            Txt.Begin(g);
             Draw(g);
+            pending = Txt.Take(g);
         }
+        Txt.Flush(_buffer, pending);
         e.Graphics.CompositingMode = CompositingMode.SourceCopy;
         e.Graphics.DrawImageUnscaled(_buffer, 0, 0);
     }
@@ -535,7 +539,7 @@ internal sealed class SplitTaskbar : Form
             var ir = new Rectangle(grp.Bounds.X + (grp.Bounds.Width - sz) / 2,
                 grp.Bounds.Y + (grp.Bounds.Height - sz) / 2 - R(1), sz, sz);
             if (grp.Icon != null) g.DrawImage(grp.Icon, ir);
-            else g.DrawString("", _glyphFont, white, ir, Fx.Center);
+            else Txt.Draw(g, "", _glyphFont, white, ir, Fx.Center);
 
             if (grp.Windows.Count > 0)
             {
@@ -550,7 +554,7 @@ internal sealed class SplitTaskbar : Form
         var chevHit = new Hit(Part.Chevron);
         DrawButton(g, _chevron, chevHit, _flyout.Visible);
         using (var small = new Font(_glyphFamily, MathF.Round(12f * _s), GraphicsUnit.Pixel))
-            g.DrawString(_flyout.Visible ? "" : "", small, white, _chevron, Fx.Center);
+            Txt.Draw(g, _flyout.Visible ? "" : "", small, white, _chevron, Fx.Center);
 
         // Tray direkt in der Leiste
         foreach (var (icon, r) in _inlineTray)
@@ -568,8 +572,8 @@ internal sealed class SplitTaskbar : Form
             int c = _system.X + _system.Width / 2, half = R(13);
             var left = new Rectangle(c - half - R(12), _system.Y, R(24), _system.Height);
             var right = new Rectangle(c + half - R(12), _system.Y, R(24), _system.Height);
-            g.DrawString(_wifi ? "" : "", _glyphFont, white, left, Fx.Center);
-            g.DrawString(_volumeGlyph, _glyphFont, white, right, Fx.Center);
+            Txt.Draw(g, _wifi ? "" : "", _glyphFont, white, left, Fx.Center);
+            Txt.Draw(g, _volumeGlyph, _glyphFont, white, right, Fx.Center);
         }
 
         // Uhr
@@ -589,10 +593,10 @@ internal sealed class SplitTaskbar : Form
                 using var b = new SolidBrush(Color.FromArgb(70, 255, 255, 255));
                 g.FillEllipse(b, c);
                 using var f = new Font(_clockFont.FontFamily, MathF.Round(10f * _s), FontStyle.Bold, GraphicsUnit.Pixel);
-                g.DrawString(Notes.Count > 9 ? "9+" : Notes.Count.ToString(), f, white, c, Fx.Center);
+                Txt.Draw(g, Notes.Count > 9 ? "9+" : Notes.Count.ToString(), f, white, c, Fx.Center);
             }
-            g.DrawString(parts[0], _clockFont, white, r1, RightAligned);
-            g.DrawString(parts[1], _clockFont, white, r2, RightAligned);
+            Txt.Draw(g, parts[0], _clockFont, white, r1, RightAligned);
+            Txt.Draw(g, parts[1], _clockFont, white, r2, RightAligned);
         }
 
         // Desktop anzeigen
