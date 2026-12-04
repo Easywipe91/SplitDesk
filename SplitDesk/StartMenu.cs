@@ -145,7 +145,7 @@ internal sealed class StartMenu : BarFlyout
     {
         ScaleFonts(s);
         _itemFont.Dispose();
-        _itemFont = new Font(Big.FontFamily, 13f * s, GraphicsUnit.Pixel);
+        _itemFont = new Font(Big.FontFamily, MathF.Round(13f * s), GraphicsUnit.Pixel);
         _icon24.Dispose();
         _icon24 = new Font(Glyph16.FontFamily, MathF.Round(20f * s), GraphicsUnit.Pixel);
 

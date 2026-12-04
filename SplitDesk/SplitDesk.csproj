@@ -13,7 +13,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <Version>0.14.1</Version>
+    <Version>0.14.2</Version>
     <ApplicationIcon>Assets\SplitDesk.ico</ApplicationIcon>
   </PropertyGroup>
 

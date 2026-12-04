@@ -51,8 +51,8 @@ internal abstract class AcrylicPopup : Form
         S = s;
         TextFont.Dispose();
         GlyphFont.Dispose();
-        var textFamily = Fx.FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
-        TextFont = new Font(textFamily, 12f * s, GraphicsUnit.Pixel);
+        var textFamily = "Segoe UI";
+        TextFont = new Font(textFamily, MathF.Round(12f * s), GraphicsUnit.Pixel);
         GlyphFont = new Font(GlyphFamily, MathF.Round(10f * s), GraphicsUnit.Pixel);
     }
 
@@ -78,6 +78,7 @@ internal abstract class AcrylicPopup : Form
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.None; // ganze Pixel – Symbole bleiben scharf
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.TextContrast = 2; // kräftigere, schärfere Kanten (Standard 4)
             Fx.DrawRound(g, Color.FromArgb(36, 255, 255, 255), new RectangleF(0.5f, 0.5f, size.Width - 1, size.Height - 1), R(8));
             PaintContent(g);
         }
@@ -432,7 +433,7 @@ internal sealed class MenuPopup : AcrylicPopup
     private static readonly string GlyphFamily2 =
         Fx.FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
     private static readonly string TextFamily =
-        Fx.FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+        "Segoe UI";
 
     public MenuPopup()
     {
@@ -451,9 +452,9 @@ internal sealed class MenuPopup : AcrylicPopup
     {
         SetScale(s);
         _itemFont.Dispose(); _bold.Dispose(); _small.Dispose(); _glyph.Dispose();
-        _itemFont = new Font(TextFamily, 14f * s, GraphicsUnit.Pixel);
-        _bold = new Font(TextFamily, 14f * s, FontStyle.Bold, GraphicsUnit.Pixel);
-        _small = new Font(TextFamily, 12f * s, GraphicsUnit.Pixel);
+        _itemFont = new Font(TextFamily, MathF.Round(14f * s), GraphicsUnit.Pixel);
+        _bold = new Font(TextFamily, MathF.Round(14f * s), FontStyle.Bold, GraphicsUnit.Pixel);
+        _small = new Font(TextFamily, MathF.Round(12f * s), GraphicsUnit.Pixel);
         _glyph = new Font(GlyphFamily2, MathF.Round(16f * s), GraphicsUnit.Pixel);
 
         _items.Clear();

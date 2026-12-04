@@ -13,7 +13,7 @@ internal abstract class BarFlyout : AcrylicPopup
     protected Font Glyph16 = new("Segoe MDL2 Assets", 16f, GraphicsUnit.Pixel);
 
     private static readonly string TextFamily =
-        Fx.FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+        "Segoe UI";
     private static readonly string GlyphFamily =
         Fx.FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
@@ -56,7 +56,7 @@ internal abstract class BarFlyout : AcrylicPopup
         SetScale(s);
         Big.Dispose();
         Glyph16.Dispose();
-        Big = new Font(TextFamily, 14f * s, GraphicsUnit.Pixel);
+        Big = new Font(TextFamily, MathF.Round(14f * s), GraphicsUnit.Pixel);
         Glyph16 = new Font(GlyphFamily, MathF.Round(16f * s), GraphicsUnit.Pixel);
     }
 
@@ -620,9 +620,9 @@ internal sealed class CalendarFlyout : BarFlyout
     {
         ScaleFonts(s);
         _head.Dispose();
-        _head = new Font(Big.FontFamily, 18f * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        _head = new Font(Big.FontFamily, MathF.Round(18f * s), FontStyle.Regular, GraphicsUnit.Pixel);
         _bold.Dispose();
-        _bold = new Font(Big.FontFamily, 12f * s, FontStyle.Bold, GraphicsUnit.Pixel);
+        _bold = new Font(Big.FontFamily, MathF.Round(12f * s), FontStyle.Bold, GraphicsUnit.Pixel);
         _month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
         _anchor = anchor;
         _barTop = barTop;

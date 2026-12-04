@@ -96,7 +96,7 @@ internal sealed class SplitTaskbar : Form
         _tray = tray;
         _flyout = new TrayFlyout(tray);
         _glyphFamily = Fx.FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
-        _textFamily = Fx.FontExists("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+        _textFamily = "Segoe UI";
 
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -170,7 +170,7 @@ internal sealed class SplitTaskbar : Form
         }
         _clockFont.Dispose();
         _glyphFont.Dispose();
-        _clockFont = new Font(_textFamily, 12f * _s, GraphicsUnit.Pixel);
+        _clockFont = new Font(_textFamily, MathF.Round(12f * _s), GraphicsUnit.Pixel);
         _glyphFont = new Font(_glyphFamily, MathF.Round(16f * _s), GraphicsUnit.Pixel);
         Relayout();
         Invalidate();
@@ -497,6 +497,7 @@ internal sealed class SplitTaskbar : Form
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.None; // ganze Pixel – Symbole bleiben scharf
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.TextContrast = 2; // kräftigere, schärfere Kanten (Standard 4)
             Draw(g);
         }
         e.Graphics.CompositingMode = CompositingMode.SourceCopy;
@@ -587,7 +588,7 @@ internal sealed class SplitTaskbar : Form
                 var c = new Rectangle(_clock.Right - R(8) - d, _clock.Y + (_clock.Height - d) / 2, d, d);
                 using var b = new SolidBrush(Color.FromArgb(70, 255, 255, 255));
                 g.FillEllipse(b, c);
-                using var f = new Font(_clockFont.FontFamily, 10f * _s, FontStyle.Bold, GraphicsUnit.Pixel);
+                using var f = new Font(_clockFont.FontFamily, MathF.Round(10f * _s), FontStyle.Bold, GraphicsUnit.Pixel);
                 g.DrawString(Notes.Count > 9 ? "9+" : Notes.Count.ToString(), f, white, c, Fx.Center);
             }
             g.DrawString(parts[0], _clockFont, white, r1, RightAligned);
