@@ -49,5 +49,6 @@ internal sealed class WhatsNewForm : Form
         Controls.AddRange(new Control[] { title, text, ok });
         ResumeLayout(false);
         PerformLayout();
+        Theme.Apply(this); // dunkles Design, wenn Windows auf „Dunkel“ steht
     }
 }

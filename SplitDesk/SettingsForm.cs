@@ -136,6 +136,7 @@ internal sealed class SettingsForm : Form
 
         ResumeLayout(false);
         PerformLayout();
+        Theme.Apply(this); // dunkles Design, wenn Windows auf „Dunkel“ steht
 
         WireEvents();
         LoadFromConfig();
