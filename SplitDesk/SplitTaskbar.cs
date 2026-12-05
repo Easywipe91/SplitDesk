@@ -242,6 +242,9 @@ internal sealed class SplitTaskbar : Form
         var path = Win.ProcessPath(Win.Pid(h));
         bool frameHost = path != null && path.EndsWith("applicationframehost.exe", StringComparison.OrdinalIgnoreCase);
         string? aumid = path == null || frameHost ? WinShell.GetAumid(h) : null;
+        // Store-/MSIX-Programme (z. B. Claude) liegen in einem Ordner mit Versionsnummer – nach der App-ID gruppieren,
+        // sonst passt ein Pin nach dem nächsten App-Update nicht mehr.
+        if (aumid == null && path != null && Pins.IsPackagedPath(path)) aumid = Win.ProcessAumid(Win.Pid(h));
         string key = aumid != null
             ? "aumid:" + aumid.ToLowerInvariant()
             : path != null && !frameHost ? path.ToLowerInvariant() : "hwnd:" + h.ToInt64();

@@ -71,6 +71,27 @@ internal static class Win
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int GetApplicationUserModelId(IntPtr process, ref uint length, StringBuilder? id);
+
+    /// <summary>App-ID eines Store-/MSIX-Programms (bleibt bei Updates gleich – anders als der Ordner mit Versionsnummer).</summary>
+    public static string? ProcessAumid(uint pid)
+    {
+        var hp = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hp == IntPtr.Zero) return null;
+        try
+        {
+            uint len = 512;
+            var sb = new StringBuilder((int)len);
+            return GetApplicationUserModelId(hp, ref len, sb) == 0 && sb.Length > 0 ? sb.ToString() : null;
+        }
+        catch { return null; }
+        finally
+        {
+            Native.CloseHandle(hp);
+        }
+    }
+
     /// <summary>Exe-Name in Kleinbuchstaben, z. B. "eldenring.exe".</summary>
     public static string ExeName(IntPtr h)
     {
@@ -170,6 +191,19 @@ internal static class Win
     {
         try
         {
+            // Pfad gibt es nicht mehr (z. B. Store-App nach Update in neuem Versionsordner)?
+            // Nicht dem Explorer übergeben – der würde sonst einfach „Dokumente“ öffnen.
+            if (Path.IsPathRooted(target) && !File.Exists(target) && !Directory.Exists(target))
+            {
+                var moved = Pins.PackagedLaunch(target);
+                if (moved == null)
+                {
+                    Log.Write($"Öffnen: {target} gibt es nicht mehr");
+                    return;
+                }
+                Log.Write($"Öffnen: {target} gibt es nicht mehr → {moved}");
+                target = moved;
+            }
             if (Environment.IsPrivilegedProcess || target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true });
             else

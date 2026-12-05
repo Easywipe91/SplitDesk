@@ -372,9 +372,17 @@ internal static class Pins
         }
         catch { /* Ordner nicht lesbar */ }
 
+        bool repaired = false;
         foreach (var e in cfg.ExtraPins)
         {
             if (string.IsNullOrWhiteSpace(e.Path)) continue;
+            // alter Pin auf eine Store-App mit Versionsordner → auf die feste App-ID umstellen
+            if (IsPackagedPath(e.Path) && PackagedLaunch(e.Path) is { } fixedPath)
+            {
+                Log.Write($"Pin umgestellt: {e.Path} → {fixedPath}");
+                e.Path = fixedPath;
+                repaired = true;
+            }
             bool app = e.Path.StartsWith(AppsFolderPrefix, StringComparison.OrdinalIgnoreCase);
             list.Add(new PinInfo
             {
@@ -386,7 +394,40 @@ internal static class Pins
                 FromWindows = false,
             });
         }
+        if (repaired) cfg.Save();
         return list;
+    }
+
+    public static bool IsPackagedPath(string path) =>
+        path.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Pfad in einem Store-/MSIX-Paketordner („…\WindowsApps\Claude_5.1.0_x64__abc\app\claude.exe“)
+    /// in einen festen Start über die App-ID umwandeln („shell:AppsFolder\…“). null, wenn nicht möglich.
+    /// </summary>
+    public static string? PackagedLaunch(string path)
+    {
+        try
+        {
+            int i = path.IndexOf(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase);
+            if (i < 0) return null;
+            var folder = path[(i + 13)..].Split('\\')[0];
+            var parts = folder.Split('_');
+            if (parts.Length < 2) return null;
+            var family = parts[0] + "_" + parts[^1];
+            var pm = new Windows.Management.Deployment.PackageManager();
+            foreach (var pkg in pm.FindPackagesForUser(string.Empty, family))
+            {
+                var entries = pkg.GetAppListEntries();
+                if (entries.Count == 0) continue;
+                return AppsFolderPrefix + entries[0].AppUserModelId;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Store-App auflösen: " + ex.Message);
+        }
+        return null;
     }
 
     /// <summary>
