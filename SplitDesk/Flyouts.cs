@@ -867,7 +867,7 @@ internal sealed class CalendarFlyout : BarFlyout
             case 2: _month = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1); Invalidate(); break;
             case 3: CloseFlyout(); Win.Tap(Native.VK_LWIN, Native.VK_N); break;
             case 4:
-                Notes.Clear();
+                _ = Notes.ClearAsync(_notes.Select(n => n.Id).ToList());
                 _notes.Clear();
                 Rebuild();
                 break;

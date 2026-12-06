@@ -118,9 +118,28 @@ internal static class Notes
         try { Listener()?.RemoveNotification(id); SetCount(Math.Max(0, Count - 1)); } catch { }
     }
 
-    public static void Clear()
+    /// <summary>
+    /// Alle löschen: einzeln entfernen – ClearNotifications() wirkt bei Programmen ohne Paket-Kennung nicht
+    /// zuverlässig, die Mitteilungen kamen sonst nach einer Sekunde zurück.
+    /// </summary>
+    public static async Task ClearAsync(IEnumerable<uint> ids)
     {
-        try { Listener()?.ClearNotifications(); SetCount(0); } catch { }
+        var l = Listener();
+        if (l == null) return;
+        var all = new HashSet<uint>(ids);
+        try
+        {
+            foreach (var n in await l.GetNotificationsAsync(NotificationKinds.Toast)) all.Add(n.Id);
+        }
+        catch { }
+        int failed = 0;
+        foreach (var id in all)
+        {
+            try { l.RemoveNotification(id); }
+            catch { failed++; }
+        }
+        if (failed > 0) Log.Write($"Mitteilungen löschen: {failed} von {all.Count} fehlgeschlagen");
+        SetCount(0);
     }
 
     /// <summary>App der Mitteilung öffnen.</summary>
