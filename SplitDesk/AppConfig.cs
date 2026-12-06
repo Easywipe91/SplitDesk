@@ -62,6 +62,10 @@ internal sealed class AppConfig
     /// <summary>Autostart über geplante Aufgabe mit Adminrechten (schneller, kann auch Admin-Fenster verwalten).</summary>
     public bool FastStart { get; set; }
 
+    /// <summary>Form und Farbe des Startknopfs (siehe StartIcon).</summary>
+    public int StartIconShape { get; set; }
+    public int StartIconColor { get; set; }
+
     /// <summary>Eigenes Startmenü (Klick auf Start und Win-Taste) statt Windows/Start11.</summary>
     public bool OwnStartMenu { get; set; } = true;
 

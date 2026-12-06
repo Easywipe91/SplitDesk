@@ -20,6 +20,10 @@ internal sealed class SettingsForm : Form
     // Taskleiste
     private readonly CheckBox _ownBar = new();
     private readonly CheckBox _ownStart = new();
+    private readonly Label _startIconLabel = new();
+    private readonly ComboBox _startShape = new();
+    private readonly ComboBox _startColor = new();
+    private readonly Panel _startPreview = new();
     private readonly Label _barSideLabel = new();
     private readonly ComboBox _barSide = new();
     private readonly Label _barHeightLabel = new();
@@ -208,6 +212,38 @@ internal sealed class SettingsForm : Form
         Check(p, _blur, L.T("Hintergrund unscharf (Acrylic)", "Blurred background (acrylic)"), 110, 30);
         Check(p, _ownStart, L.T("Eigenes Startmenü (Start-Knopf und Win-Taste)", "Own start menu (Start button and Win key)"), 136, 30);
         Bind(_ownStart, v => _cfg().OwnStartMenu = v);
+
+        _startIconLabel.Text = L.T("Startknopf:", "Start button:");
+        _startIconLabel.AutoSize = true;
+        Place(p, _startIconLabel, 30, 172);
+        _startShape.DropDownStyle = _startColor.DropDownStyle = ComboBoxStyle.DropDownList;
+        _startShape.Items.AddRange(StartIcon.Shapes);
+        _startColor.Items.AddRange(StartIcon.ColorNames);
+        Place(p, _startShape, 120, 168, 130);
+        Place(p, _startColor, 258, 168, 120);
+        _startPreview.Size = new Size(40, 32);
+        _startPreview.BackColor = Color.FromArgb(32, 32, 36);
+        Place(p, _startPreview, 388, 164, 40, 32);
+        _startPreview.Paint += (_, e) =>
+        {
+            var cfg = _cfg();
+            StartIcon.Draw(e.Graphics, _startPreview.ClientRectangle, 22, cfg.StartIconShape,
+                StartIcon.ColorFor(cfg.StartIconColor, Fx.AccentLight()));
+        };
+        _startShape.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading || _startShape.SelectedIndex < 0) return;
+            _cfg().StartIconShape = _startShape.SelectedIndex;
+            _startPreview.Invalidate();
+            Changed();
+        };
+        _startColor.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading || _startColor.SelectedIndex < 0) return;
+            _cfg().StartIconColor = _startColor.SelectedIndex;
+            _startPreview.Invalidate();
+            Changed();
+        };
     }
 
     private void BuildRules(Control p)
@@ -672,6 +708,7 @@ internal sealed class SettingsForm : Form
         _barSideLabel.Enabled = _barHeightLabel.Enabled = _barHeightUnit.Enabled = own;
         _transp.Enabled = _transpLabel.Enabled = _transpValue.Enabled = _blur.Enabled = own;
         _ownStart.Enabled = own;
+        _startShape.Enabled = _startColor.Enabled = _startIconLabel.Enabled = own;
     }
 
     /// <summary>Alle Felder aus der aktuellen Konfiguration füllen.</summary>
@@ -691,6 +728,9 @@ internal sealed class SettingsForm : Form
             _remember.Checked = cfg.RememberPlaces;
             _ownBar.Checked = cfg.HideWindowsTaskbar;
             _ownStart.Checked = cfg.OwnStartMenu;
+            _startShape.SelectedIndex = Math.Clamp(cfg.StartIconShape, 0, StartIcon.Shapes.Length - 1);
+            _startColor.SelectedIndex = Math.Clamp(cfg.StartIconColor, 0, StartIcon.ColorNames.Length - 1);
+            _startPreview.Invalidate();
             _barSide.SelectedIndex = cfg.BarOnLeft && cfg.BarOnRight ? 0 : cfg.BarOnLeft ? 1 : 2;
             _barHeight.Value = Math.Clamp(cfg.TaskbarHeight, (int)_barHeight.Minimum, (int)_barHeight.Maximum);
             _transp.Value = Math.Clamp(cfg.TaskbarTransparency, 0, 100);

@@ -620,11 +620,9 @@ internal sealed class SplitTaskbar : Form
     /// <summary>Eigenes Startsymbol: zwei Hälften (links Akzentfarbe).</summary>
     private void DrawStartIcon(Graphics g, Rectangle r, bool pressed)
     {
+        var cfg = _cfg();
         float sz = pressed ? R(19) : R(22);
-        float gap = sz * 0.1f, half = (sz - gap) / 2, hgt = sz * 0.82f;
-        float x = r.X + (r.Width - sz) / 2f, y = r.Y + (r.Height - hgt) / 2f;
-        Fx.FillRound(g, _accent, new RectangleF(x, y, half, hgt), sz * 0.12f);
-        Fx.FillRound(g, Color.FromArgb(185, 190, 200), new RectangleF(x + half + gap, y, half, hgt), sz * 0.12f);
+        StartIcon.Draw(g, r, sz, cfg.StartIconShape, StartIcon.ColorFor(cfg.StartIconColor, _accent));
     }
 
     // ---------------- Maus ----------------

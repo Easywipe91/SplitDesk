@@ -387,6 +387,7 @@ internal sealed class TrayApp : ApplicationContext
     private void OnSettingsChanged()
     {
         _cfg.Save();
+        foreach (var bar in Bars) bar.Invalidate(); // z. B. neues Start-Symbol
         ApplyWindowsSnap();
         ApplyNewLayout();
         if (!_cfg.ClipCursorInGames) _games.ReleaseCursor();
