@@ -5,7 +5,8 @@ namespace SplitDesk;
 /// <summary>Alle startbaren Programme: Verknüpfungen aus dem Startmenü + Store-Apps. Wird einmal im Hintergrund geladen.</summary>
 internal static class AppCatalog
 {
-    public sealed record Entry(string Name, string Launch);
+    /// <summary>Keys: zusätzliche Suchbegriffe (z. B. Exe-Name „cmd“ für „Eingabeaufforderung“).</summary>
+    public sealed record Entry(string Name, string Launch, string Keys = "");
 
     private static Task<List<Entry>>? _load;
     private static DateTime _loadedAt;
@@ -37,7 +38,14 @@ internal static class AppCatalog
                     var name = Path.GetFileNameWithoutExtension(lnk);
                     var n = name.ToLowerInvariant();
                     if (n.Contains("uninstall") || n.Contains("deinstall") || n.Contains("uninst") || n.Contains("readme")) continue;
-                    byName.TryAdd(name, new Entry(name, lnk));
+                    string keys = "";
+                    try
+                    {
+                        var (target, _) = WinShell.ResolveLnk(lnk);
+                        if (!string.IsNullOrEmpty(target)) keys = Path.GetFileNameWithoutExtension(target);
+                    }
+                    catch { }
+                    byName.TryAdd(name, new Entry(name, lnk, keys));
                 }
             }
             catch { }
@@ -55,7 +63,8 @@ internal static class AppCatalog
                     {
                         var name = app.DisplayInfo?.DisplayName;
                         if (string.IsNullOrWhiteSpace(name) || name.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)) continue;
-                        byName.TryAdd(name, new Entry(name, Pins.AppsFolderPrefix + app.AppUserModelId));
+                        byName.TryAdd(name, new Entry(name, Pins.AppsFolderPrefix + app.AppUserModelId,
+                            pkg.Id.Name.Split('.').Last()));
                     }
                 }
                 catch { }
@@ -67,6 +76,59 @@ internal static class AppCatalog
         }
 
         return byName.Values.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    /// <summary>Windows-Werkzeuge für die Suche (cmd, regedit, Dienste …) – liegen oft nicht als Verknüpfung vor.</summary>
+    public static readonly List<Entry> Tools = BuildTools();
+
+    private static List<Entry> BuildTools()
+    {
+        var sys = Environment.SystemDirectory;
+        var list = new List<Entry>();
+        void Add(string de, string en, string file, string keys)
+        {
+            var path = Path.Combine(sys, file);
+            if (File.Exists(path)) list.Add(new Entry(L.T(de, en), path, Path.GetFileNameWithoutExtension(file) + " " + keys));
+        }
+        Add("Eingabeaufforderung", "Command Prompt", "cmd.exe", "command prompt konsole console terminal dos");
+        Add("Windows PowerShell", "Windows PowerShell", @"WindowsPowerShell\v1.0\powershell.exe", "ps shell terminal");
+        Add("Registrierungs-Editor", "Registry Editor", "regedit.exe", "registry registrierung");
+        Add("Editor", "Notepad", "notepad.exe", "notepad text");
+        Add("Dienste", "Services", "services.msc", "services");
+        Add("Datenträgerverwaltung", "Disk Management", "diskmgmt.msc", "disk partition festplatte");
+        Add("Ereignisanzeige", "Event Viewer", "eventvwr.msc", "event log ereignis");
+        Add("Geräte-Manager", "Device Manager", "devmgmt.msc", "device treiber driver");
+        Add("Systemkonfiguration", "System Configuration", "msconfig.exe", "msconfig boot");
+        Add("Remotedesktopverbindung", "Remote Desktop Connection", "mstsc.exe", "rdp remote");
+        Add("Ressourcenmonitor", "Resource Monitor", "resmon.exe", "resmon ressourcen");
+        Add("Systeminformationen", "System Information", "msinfo32.exe", "msinfo system info");
+        Add("Task-Manager", "Task Manager", "taskmgr.exe", "taskmgr prozesse processes");
+        Add("Systemsteuerung", "Control Panel", "control.exe", "control panel");
+        Add("Datenträgerbereinigung", "Disk Cleanup", "cleanmgr.exe", "cleanmgr aufräumen cleanup");
+        Add("Aufgabenplanung", "Task Scheduler", "taskschd.msc", "taskschd scheduler");
+        return list;
+    }
+
+    /// <summary>Befehl wie bei Win+R finden (z. B. „wt“, „code“) – voller Pfad oder null.</summary>
+    public static string? FindCommand(string cmd)
+    {
+        if (cmd.Length == 0 || cmd.Contains(' ') || cmd.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+        var exts = Path.HasExtension(cmd) ? new[] { "" } : new[] { ".exe", ".msc", ".cpl", ".bat", ".cmd" };
+        var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Prepend(Environment.SystemDirectory)
+            .Append(Environment.GetFolderPath(Environment.SpecialFolder.Windows))
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps"));
+        foreach (var d in dirs)
+            foreach (var e in exts)
+            {
+                try
+                {
+                    var p = Path.Combine(d.Trim(), cmd + e);
+                    if (File.Exists(p)) return p;
+                }
+                catch { }
+            }
+        return null;
     }
 
     public static void Launch(string target, bool admin = false)
@@ -206,24 +268,42 @@ internal sealed class StartMenu : BarFlyout
         q = q.Trim();
         var list = new List<Row>();
         if (q.Length == 0) return list;
-        static int Score(string name, string q)
+
+        // Punkte: 0 Anfang des Namens, 1 Wortanfang oder Suchbegriff (z. B. „cmd“), 2 Anfangsbuchstaben („vsc“), 3 enthalten
+        static int Score(string name, string keys, string q)
         {
-            if (name.StartsWith(q, StringComparison.CurrentCultureIgnoreCase)) return 0;
-            if (name.Split(' ', '-', '.').Any(w => w.StartsWith(q, StringComparison.CurrentCultureIgnoreCase))) return 1;
-            return name.Contains(q, StringComparison.CurrentCultureIgnoreCase) ? 2 : -1;
+            const StringComparison ci = StringComparison.CurrentCultureIgnoreCase;
+            if (name.StartsWith(q, ci)) return 0;
+            var words = name.Split(' ', '-', '.', '_', '(', ')');
+            if (words.Any(w => w.StartsWith(q, ci))) return 1;
+            if (keys.Split(' ').Any(k => k.StartsWith(q, ci))) return 1;
+            if (q.Length >= 2)
+            {
+                var initials = string.Concat(words.Where(w => w.Length > 0).Select(w => w[0]));
+                if (initials.StartsWith(q, ci)) return 2;
+            }
+            return name.Contains(q, ci) || keys.Contains(q, ci) ? 3 : -1;
         }
-        var apps = _all.Select(e => (e, s: Score(e.Name, q))).Where(x => x.s >= 0)
+
+        var pool = _all.Concat(AppCatalog.Tools.Where(t => !_all.Any(a => a.Name.Equals(t.Name, StringComparison.CurrentCultureIgnoreCase))));
+        var apps = pool.Select(e => (e, s: Score(e.Name, e.Keys, q))).Where(x => x.s >= 0)
             .OrderBy(x => x.s).ThenBy(x => x.e.Name.Length).Take(9)
-            .Select(x => new Row { Name = x.e.Name, Launch = x.e.Launch, Pinned = pinned.Contains(x.e.Launch) });
-        var settings = SettingsPages.Select(p => (p, s: Score(p.name, q))).Where(x => x.s >= 0)
+            .Select(x => new Row { Name = x.e.Name, Launch = x.e.Launch, Pinned = pinned.Contains(x.e.Launch) })
+            .ToList();
+        var settings = SettingsPages.Select(p => (p, s: Score(p.name, "", q))).Where(x => x.s >= 0)
             .OrderBy(x => x.s).Take(3)
-            .Select(x => new Row { Name = x.p.name, Launch = x.p.uri, Glyph = "", IsSetting = true });
+            .Select(x => new Row { Name = x.p.name, Launch = x.p.uri, Glyph = "\uE713", IsSetting = true });
         list.AddRange(apps);
         list.AddRange(settings);
+
+        // wie Win+R: „wt“, „code“, „cmd“ … direkt ausführen
+        if (AppCatalog.FindCommand(q) is { } cmd && !apps.Any(a => a.Launch.Equals(cmd, StringComparison.OrdinalIgnoreCase)))
+            list.Add(new Row { Name = L.T($"Ausführen: {q}", $"Run: {q}"), Launch = cmd, Glyph = "\uE756" });
+
         list.Add(new Row
         {
             Name = L.T($"In Windows suchen: „{q}“", $"Search Windows: \"{q}\""),
-            Launch = q, Glyph = "", IsWindowsSearch = true,
+            Launch = q, Glyph = "\uE721", IsWindowsSearch = true,
         });
         return list;
     }
