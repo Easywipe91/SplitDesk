@@ -149,12 +149,15 @@ internal sealed class GameManager : IDisposable
             GameForegroundChanged?.Invoke(cover, fg);
         }
 
-        if (gameFg && ClipEnabled && _cfg().ClipCursorInGames)
+        var zone = gameFg ? ZoneFor(fg, _layout()) : Rectangle.Empty;
+        // Nur fangen, solange die Maus über dem Spiel ist. Hat man sie bewusst herausbewegt (Win-Taste,
+        // Alt+Tab, Startmenü …), bleibt sie frei – auch wenn das Spiel kurz wieder vorne ist –, bis sie
+        // wieder über das Spiel fährt. So lassen sich Taskleiste und andere Hälfte anklicken.
+        if (gameFg && ClipEnabled && _cfg().ClipCursorInGames && zone.Contains(Cursor.Position))
         {
             // Nur setzen, wenn das Spiel nicht schon selbst enger begrenzt
             Native.GetClipCursor(out var current);
             var cur = current.ToRectangle();
-            var zone = ZoneFor(fg, _layout());
             if (!zone.Contains(cur) || cur == _layout().Monitor || !_clipActive)
             {
                 var r = Native.RECT.From(zone);
