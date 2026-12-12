@@ -1062,6 +1062,14 @@ internal sealed class SplitTaskbar : Form
         return sb.ToString();
     }
 
+    /// <summary>Einstellungen geändert (z. B. Systemanzeige an/aus) → neu anordnen.</summary>
+    public void ApplySettings()
+    {
+        if (!Visible) return;
+        Relayout();
+        Invalidate();
+    }
+
     /// <summary>Neue Messwerte → nur die Anzeige neu zeichnen, wenn sich etwas geändert hat.</summary>
     public void UpdateStats()
     {
