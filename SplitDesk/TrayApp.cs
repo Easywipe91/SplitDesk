@@ -168,6 +168,13 @@ internal sealed class TrayApp : ApplicationContext
             return true;
         };
 
+        // Helligkeit per DDC/CI: einmal prüfen; kann der Monitor das, bekommt die Leiste ein Helligkeitssymbol
+        Brightness.Changed += () =>
+        {
+            try { _bar.BeginInvoke(new Action(() => { foreach (var bar in Bars) bar.ApplySettings(); })); } catch { }
+        };
+        Brightness.RefreshAsync();
+
         Notes.CountChanged += () =>
         {
             foreach (var bar in Bars) bar.NotesChanged();

@@ -116,6 +116,15 @@ internal sealed class SoundFlyout : BarFlyout
     private DateTime _lastBytesAt;
     private string _rate = "";
 
+    // Netzlaufwerke
+    private List<Net.Drive> _drives = new();
+    private bool _drivesOpen;
+    private Rectangle _drivesBtn;
+    private readonly List<Rectangle> _driveRects = new();
+
+    // Helligkeit (DDC/CI)
+    private Rectangle _brightIcon, _brightTrack;
+
     // Lautstärke
     private int _volHeadY, _appsHeadY, _devHeadY;
     private Rectangle _mute, _track, _settings, _quick;
@@ -127,12 +136,17 @@ internal sealed class SoundFlyout : BarFlyout
 
     private readonly System.Windows.Forms.Timer _poll = new() { Interval = 300 };
     private int _pollCount;
-    private int _drag = int.MinValue; // -1 = Gesamtlautstärke, 0.. = App
+    private int _drag = int.MinValue; // -2 = Helligkeit, -1 = Gesamtlautstärke, 0.. = App
     private int _hover = -1;          // 0 Stumm, 1 Sound-Einst., 2 Schnelleinst., 3 Zahnrad, 4 Netzwerk,
                                       // 5 zurück, 6 Play, 7 weiter, 8 Medienkarte, 10+ Gerät, 100+ App-Symbol
 
     public SoundFlyout()
     {
+        Brightness.Changed += () =>
+        {
+            if (!IsHandleCreated) return;
+            try { BeginInvoke(new Action(() => { if (Visible && _drag != -2) Rebuild(); })); } catch { }
+        };
         _poll.Tick += async (_, _) =>
         {
             _pollCount++;
@@ -155,6 +169,8 @@ internal sealed class SoundFlyout : BarFlyout
         _apps = Audio.Apps();
         _media = await Media.GetAsync();
         _net = Net.Current();
+        _drives = Net.MappedDrives();
+        Brightness.RefreshAsync();
         _lastBytes = null;
         _rate = "";
         UpdateRate();
@@ -183,7 +199,32 @@ internal sealed class SoundFlyout : BarFlyout
         _netHeadY = y;
         y += R(30);
         _netRow = new Rectangle(pad - R(6), y, w - 2 * pad + R(12), R(64));
-        y += R(64) + R(12);
+        y += R(64) + R(6);
+
+        // Netzlaufwerke (aufklappbar)
+        _driveRects.Clear();
+        if (_drives.Count > 0)
+        {
+            _drivesBtn = new Rectangle(pad - R(6), y, w - 2 * pad + R(12), R(32));
+            y += R(34);
+            if (_drivesOpen)
+                foreach (var _ in _drives)
+                {
+                    _driveRects.Add(new Rectangle(pad + R(10), y, w - 2 * pad - R(10), R(32)));
+                    y += R(33);
+                }
+        }
+        else _drivesBtn = Rectangle.Empty;
+        y += R(8);
+
+        // Helligkeit
+        if (Brightness.Supported == true)
+        {
+            _brightIcon = new Rectangle(pad, y, R(40), R(40));
+            _brightTrack = new Rectangle(pad + R(52), y + R(14), w - 2 * pad - R(52) - R(52), R(12));
+            y += R(46);
+        }
+        else _brightIcon = _brightTrack = Rectangle.Empty;
 
         // Gesamtlautstärke
         _volHeadY = y;
@@ -363,6 +404,36 @@ internal sealed class SoundFlyout : BarFlyout
             }
         }
 
+        // ---- Netzlaufwerke ----
+        if (!_drivesBtn.IsEmpty)
+        {
+            Fx.FillRound(g, Color.FromArgb(_hover == 9 ? 30 : 18, 255, 255, 255), _drivesBtn, R(6));
+            Txt.Draw(g, "\uE8CE", GlyphFont, white, new Rectangle(_drivesBtn.X + R(8), _drivesBtn.Y, R(32), _drivesBtn.Height), Fx.Center);
+            Txt.Draw(g, L.T($"Netzlaufwerke ({_drives.Count})", $"Network drives ({_drives.Count})"), TextFont, white,
+                new RectangleF(_drivesBtn.X + R(48), _drivesBtn.Y, _drivesBtn.Width - R(80), _drivesBtn.Height), Fx.LeftEllipsis);
+            Txt.Draw(g, _drivesOpen ? "\uE70E" : "\uE70D", GlyphFont, white,
+                new Rectangle(_drivesBtn.Right - R(30), _drivesBtn.Y, R(24), _drivesBtn.Height), Fx.Center);
+            for (int i = 0; i < _driveRects.Count && i < _drives.Count; i++)
+            {
+                var r = _driveRects[i];
+                var d = _drives[i];
+                if (_hover == 50 + i) Fx.FillRound(g, Color.FromArgb(24, 255, 255, 255), r, R(4));
+                Txt.Draw(g, d.Letter + ":", TextFont, white, new Rectangle(r.X + R(6), r.Y, R(26), r.Height), Fx.LeftEllipsis);
+                Txt.Draw(g, d.Name, TextFont, white, new RectangleF(r.X + R(36), r.Y, r.Width - R(42), r.Height), Fx.LeftEllipsis);
+            }
+        }
+
+        // ---- Helligkeit ----
+        if (!_brightTrack.IsEmpty)
+        {
+            if (_hover == 11000) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _brightIcon, R(4));
+            Txt.Draw(g, "\uE706", Glyph16, white, _brightIcon, Fx.Center);
+            int lvl = Math.Max(0, Brightness.Level);
+            DrawSlider(g, _brightTrack, lvl / 100f, false);
+            Txt.Draw(g, Brightness.Level < 0 ? "–" : $"{lvl}", Big, white,
+                new RectangleF(_brightTrack.Right + R(8), _brightIcon.Y, R(44), _brightIcon.Height), Fx.Center);
+        }
+
         // ---- Gesamtlautstärke ----
         Txt.Draw(g, L.T("Lautstärke", "Volume"), Big, white, new RectangleF(pad, _volHeadY, Width - 2 * pad, R(24)), Fx.LeftEllipsis);
         if (_hover == 0) Fx.FillRound(g, Color.FromArgb(22, 255, 255, 255), _mute, R(4));
@@ -436,6 +507,8 @@ internal sealed class SoundFlyout : BarFlyout
         if (_settings.Contains(p)) return 1;
         if (_quick.Contains(p)) return 2;
         if (_netGear.Contains(p)) return 3;
+        if (_drivesBtn.Contains(p)) return 9;
+        for (int i = 0; i < _driveRects.Count; i++) if (_driveRects[i].Contains(p)) return 50 + i;
         if (_netRow.Contains(p)) return 4;
         if (_media != null)
         {
@@ -452,6 +525,7 @@ internal sealed class SoundFlyout : BarFlyout
     /// <summary>Welcher Regler liegt unter dem Punkt? -1 = gesamt, 0.. = App, int.MinValue = keiner.</summary>
     private int SliderAt(Point p)
     {
+        if (!_brightTrack.IsEmpty && Rectangle.Inflate(_brightTrack, R(10), R(14)).Contains(p)) return -2;
         if (Rectangle.Inflate(_track, R(10), R(14)).Contains(p)) return -1;
         for (int i = 0; i < _appRows.Count; i++)
             if (Rectangle.Inflate(_appRows[i].track, R(10), R(10)).Contains(p)) return i;
@@ -460,10 +534,14 @@ internal sealed class SoundFlyout : BarFlyout
 
     private void SetFromX(int slider, int x)
     {
-        var t = slider == -1 ? _track : _appRows[slider].track;
+        var t = slider == -2 ? _brightTrack : slider == -1 ? _track : _appRows[slider].track;
         float level = Math.Clamp((x - t.X) / (float)t.Width, 0f, 1f);
         level = (float)Math.Round(level * 100) / 100f;
-        if (slider == -1)
+        if (slider == -2)
+        {
+            Brightness.Set((int)Math.Round(level * 100));
+        }
+        else if (slider == -1)
         {
             Audio.SetLevel(level);
             _state = (level, level <= 0);
@@ -506,6 +584,12 @@ internal sealed class SoundFlyout : BarFlyout
     {
         base.OnMouseWheel(e);
         int s = SliderAt(e.Location);
+        if (s == -2 || _brightIcon.Contains(e.Location))
+        {
+            Brightness.Set(Math.Max(0, Brightness.Level) + (e.Delta > 0 ? 5 : -5));
+            Invalidate();
+            return;
+        }
         if (s >= 0 && s < _apps.Count)
         {
             var a = _apps[s];
@@ -546,6 +630,14 @@ internal sealed class SoundFlyout : BarFlyout
             case 4:
                 CloseFlyout();
                 Open("ms-settings:network");
+                break;
+            case 9:
+                _drivesOpen = !_drivesOpen;
+                Rebuild();
+                break;
+            case >= 50 and < 100 when i - 50 < _drives.Count:
+                CloseFlyout();
+                Open(_drives[i - 50].Letter + ":\\");
                 break;
             case 5:
                 await Media.PreviousAsync();

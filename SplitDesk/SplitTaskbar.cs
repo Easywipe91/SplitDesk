@@ -445,7 +445,8 @@ internal sealed class SplitTaskbar : Form
         x = _clock.Left - R(4);
 
         // Netzwerk + Lautstärke als gemeinsame Fläche (wie Windows 11)
-        _system = new Rectangle(x - R(64), top, R(64), bh);
+        int sysW = Brightness.Supported == true ? R(90) : R(64);
+        _system = new Rectangle(x - sysW, top, sysW, bh);
         x = _system.Left - R(2);
 
         // CPU/GPU: Auslastung und Temperatur
@@ -582,9 +583,13 @@ internal sealed class SplitTaskbar : Form
         if (!_system.IsEmpty)
         {
             DrawButton(g, _system, new Hit(Part.System), false);
-            int c = _system.X + _system.Width / 2, half = R(13);
-            var left = new Rectangle(c - half - R(12), _system.Y, R(24), _system.Height);
-            var right = new Rectangle(c + half - R(12), _system.Y, R(24), _system.Height);
+            // Netzwerk | (Helligkeit) | Lautstärke – je 26 px Abstand, mittig
+            bool bright = Brightness.Supported == true;
+            int c = _system.X + _system.Width / 2, step = R(26);
+            var left = new Rectangle(c - (bright ? step : step / 2) - R(12), _system.Y, R(24), _system.Height);
+            var right = new Rectangle(c + (bright ? step : step / 2) - R(12), _system.Y, R(24), _system.Height);
+            if (bright)
+                Txt.Draw(g, "\uE706", _glyphFont, white, new Rectangle(c - R(12), _system.Y, R(24), _system.Height), Fx.Center);
             Txt.Draw(g, _wifi ? "" : "", _glyphFont, white, left, Fx.Center);
             Txt.Draw(g, _volumeGlyph, _glyphFont, white, right, Fx.Center);
         }
@@ -784,8 +789,10 @@ internal sealed class SplitTaskbar : Form
                 break;
             case Part.Group:
                 var g = hit.Group!;
-                if (button == MouseButtons.Left) ClickGroup(g);
-                else if (button == MouseButtons.Middle) Launch(g);
+                if (button == MouseButtons.Left && (ModifierKeys & Keys.Control) != 0) Launch(g, admin: true);
+                else if (button == MouseButtons.Left && (ModifierKeys & Keys.Shift) != 0) Launch(g);
+                else if (button == MouseButtons.Left) ClickGroup(g);
+                else if (button == MouseButtons.Middle) CloseGroupWindow(g);
                 else if (button == MouseButtons.Right) ShowGroupMenu(g);
                 break;
             case Part.Chevron:
@@ -941,16 +948,29 @@ internal sealed class SplitTaskbar : Form
         Invalidate();
     }
 
-    private static void Launch(Group g)
+    private static void Launch(Group g, bool admin = false)
     {
         try
         {
             string? target = g.Pin?.Launch
                              ?? (g.Aumid != null ? Pins.AppsFolderPrefix + g.Aumid : g.ExePath);
             if (target == null) return;
-            Win.Open(target);
+            // Store-Apps lassen sich nicht als Administrator starten
+            if (admin && !target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true, Verb = "runas" });
+            else
+                Win.Open(target);
         }
-        catch { /* Start fehlgeschlagen */ }
+        catch { /* Start fehlgeschlagen oder Admin-Abfrage abgelehnt */ }
+    }
+
+    /// <summary>Mittelklick: Fenster schließen – bei mehreren das zuletzt aktive.</summary>
+    private void CloseGroupWindow(Group g)
+    {
+        if (g.Windows.Count == 0) return;
+        var fg = Native.GetForegroundWindow();
+        var h = g.Windows.Contains(fg) ? fg : g.Windows.Contains(_lastForeground) ? _lastForeground : g.Windows[0];
+        Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
     }
 
     /// <summary>Hälfte dieser Leiste bis zum oberen Bildschirmrand – dort öffnen Menüs und Flyouts.</summary>
