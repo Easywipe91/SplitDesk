@@ -439,26 +439,27 @@ internal sealed class SplitTaskbar : Form
         int x = w;
         // Kein „Desktop anzeigen“-Knopf mehr (auf Wunsch entfernt) – nur etwas Rand
         _desktop = Rectangle.Empty;
-        x -= R(6);
+        x -= R(4);
 
         var parts = (_clockText.Length > 0 ? _clockText : DateTime.Now.ToString("t") + "|" + DateTime.Now.ToString("d")).Split('|');
         int textW;
         using (var g = CreateGraphics())
         {
-            textW = (int)Math.Ceiling(parts.Max(p => g.MeasureString(p, _clockFont).Width));
+            // genau messen (ohne die Zusatzränder von GDI+), sonst entsteht links neben der Uhr eine Lücke
+            textW = (int)Math.Ceiling(parts.Max(p => g.MeasureString(p, _clockFont, int.MaxValue, StringFormat.GenericTypographic).Width));
         }
-        int cw = textW + R(16) + BadgeWidth();
+        int cw = textW + R(14) + BadgeWidth();
         _clock = new Rectangle(x - cw, top, cw, bh);
-        x = _clock.Left - R(2);
+        x = _clock.Left;
 
         // SplitDesk selbst – fester Platz zwischen Lautstärke und Uhr
-        _self = new Rectangle(x - R(32), top, R(32), bh);
-        x = _self.Left - R(2);
+        _self = new Rectangle(x - R(28), top, R(28), bh);
+        x = _self.Left;
 
         // Netzwerk + Lautstärke als gemeinsame Fläche (wie Windows 11)
-        int sysW = Brightness.Supported == true ? R(90) : R(64);
+        int sysW = Brightness.Supported == true ? R(76) : R(54);
         _system = new Rectangle(x - sysW, top, sysW, bh);
-        x = _system.Left - R(2);
+        x = _system.Left;
 
         // Netzlaufwerke (nur wenn welche verbunden sind)
         if (DriveCount() > 0)
@@ -468,14 +469,14 @@ internal sealed class SplitTaskbar : Form
         }
         else _drivesBtn = Rectangle.Empty;
 
-        // CPU/GPU: Auslastung und Temperatur
+        // CPU/GPU: Auslastung und Temperatur – ganz links in der Leiste (wie die Widgets bei Windows 11)
         if (_cfg().ShowSysStats && StatRows().Count > 0)
         {
             int sw = _statsWidth = NeededStatsWidth();
-            _stats = new Rectangle(x - sw, top, sw, bh);
-            x = _stats.Left - R(2);
+            _stats = new Rectangle(R(6), top, sw, bh);
         }
         else _stats = Rectangle.Empty;
+        int leftLimit = _stats.IsEmpty ? R(8) : _stats.Right + R(10);
 
         _inlineTray.Clear();
         var pinned = _tray.Running ? _tray.Pinned : Array.Empty<MsNotifyIcon>();
@@ -492,13 +493,13 @@ internal sealed class SplitTaskbar : Form
         int n = 1 + _groups.Count;
         int stride = R(44);
         int total = stride * (n - 1) + bw;
-        int avail = rightLimit - R(8);
+        int avail = rightLimit - leftLimit;
         if (total > avail && n > 1)
         {
             stride = Math.Max(R(28), (avail - bw) / (n - 1));
             total = stride * (n - 1) + bw;
         }
-        int x0 = _centered ? (w - total) / 2 : R(12);
+        int x0 = _centered ? Math.Max(leftLimit, (w - total) / 2) : leftLimit + R(4);
         x0 = Math.Max(R(4), Math.Min(x0, rightLimit - total));
 
         _start = new Rectangle(x0, top, bw, bh);
@@ -604,7 +605,7 @@ internal sealed class SplitTaskbar : Form
             DrawButton(g, _system, new Hit(Part.System), false);
             // Netzwerk | (Helligkeit) | Lautstärke – je 26 px Abstand, mittig
             bool bright = Brightness.Supported == true;
-            int c = _system.X + _system.Width / 2, step = R(26);
+            int c = _system.X + _system.Width / 2, step = R(24);
             var left = new Rectangle(c - (bright ? step : step / 2) - R(12), _system.Y, R(24), _system.Height);
             var right = new Rectangle(c + (bright ? step : step / 2) - R(12), _system.Y, R(24), _system.Height);
             if (bright)
@@ -619,7 +620,7 @@ internal sealed class SplitTaskbar : Form
         if (parts.Length == 2)
         {
             // rechtsbündig wie bei Windows 11
-            int lh = R(16), pad = R(8) + BadgeWidth();
+            int lh = R(16), pad = R(6) + BadgeWidth();
             var r1 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2 - lh, _clock.Width - pad, lh);
             var r2 = new Rectangle(_clock.X, _clock.Y + _clock.Height / 2, _clock.Width - pad, lh);
             if (Notes.Count > 0)
