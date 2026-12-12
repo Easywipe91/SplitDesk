@@ -27,7 +27,7 @@ internal sealed class SplitTaskbar : Form
         public Rectangle Bounds;
     }
 
-    private enum Part { None, Start, Group, Chevron, Tray, System, Clock, Desktop, Stats, Drives }
+    private enum Part { None, Start, Group, Chevron, Tray, System, Clock, Desktop, Stats, Drives, Self }
 
     private readonly record struct Hit(Part Part, Group? Group = null, MsNotifyIcon? Tray = null);
 
@@ -53,7 +53,8 @@ internal sealed class SplitTaskbar : Form
     private readonly List<IntPtr> _recent = new();
     private readonly List<(MsNotifyIcon icon, Rectangle rect)> _inlineTray = new();
 
-    private Rectangle _start, _chevron, _system, _clock, _desktop, _stats, _drivesBtn;
+    private Rectangle _start, _chevron, _system, _clock, _desktop, _stats, _drivesBtn, _self;
+    private Bitmap? _selfIcon;
     private readonly DrivesFlyout _drivesFly = new();
     private static int _driveCount = -1;
     private static DateTime _driveCheck;
@@ -92,6 +93,8 @@ internal sealed class SplitTaskbar : Form
     /// <summary>Pins oder Reihenfolge geändert (speichern + andere Leiste aktualisieren).</summary>
     public event Action? PinsChanged;
     public event Action? SettingsRequested;
+    /// <summary>Rechtsklick auf das SplitDesk-Symbol neben der Uhr (Bildschirmpunkt für das Menü).</summary>
+    public event Action<Point>? SelfMenuRequested;
     public event Action? UseWindowsTaskbarRequested;
 
     public SplitTaskbar(Func<AppConfig> cfg, TrayHost tray)
@@ -446,7 +449,11 @@ internal sealed class SplitTaskbar : Form
         }
         int cw = textW + R(16) + BadgeWidth();
         _clock = new Rectangle(x - cw, top, cw, bh);
-        x = _clock.Left - R(4);
+        x = _clock.Left - R(2);
+
+        // SplitDesk selbst – fester Platz zwischen Lautstärke und Uhr
+        _self = new Rectangle(x - R(32), top, R(32), bh);
+        x = _self.Left - R(2);
 
         // Netzwerk + Lautstärke als gemeinsame Fläche (wie Windows 11)
         int sysW = Brightness.Supported == true ? R(90) : R(64);
@@ -630,6 +637,13 @@ internal sealed class SplitTaskbar : Form
         }
 
         if (!_stats.IsEmpty) DrawStats(g, white);
+        if (!_self.IsEmpty)
+        {
+            DrawButton(g, _self, new Hit(Part.Self), false);
+            int isz = R(16);
+            _selfIcon ??= AppIcon.AsBitmap(isz >= 24 ? 32 : 16);
+            g.DrawImage(_selfIcon, new Rectangle(_self.X + (_self.Width - isz) / 2, _self.Y + (_self.Height - isz) / 2, isz, isz));
+        }
         if (!_drivesBtn.IsEmpty)
         {
             DrawButton(g, _drivesBtn, new Hit(Part.Drives), _drivesFly.Visible);
@@ -664,6 +678,7 @@ internal sealed class SplitTaskbar : Form
         foreach (var (icon, r) in _inlineTray)
             if (r.Contains(p)) return new Hit(Part.Tray, null, icon);
         if (_system.Contains(p)) return new Hit(Part.System);
+        if (_self.Contains(p)) return new Hit(Part.Self);
         if (_stats.Contains(p)) return new Hit(Part.Stats);
         if (_drivesBtn.Contains(p)) return new Hit(Part.Drives);
         if (_clock.Contains(p)) return new Hit(Part.Clock);
@@ -764,6 +779,8 @@ internal sealed class SplitTaskbar : Form
         _dragGroup = null;
         var hit = HitTest(e.Location);
         if (hit.Tray != null) _tray.MouseUp(hit.Tray, e.Button, TrayRect(hit.Tray));
+        else if (hit == _pressed && hit.Part == Part.Self && e.Button == MouseButtons.Right)
+            SelfMenuRequested?.Invoke(PointToScreen(new Point(_self.Right, _self.Top)));
         else if (hit == _pressed && e.Button == MouseButtons.Right
                  && hit.Part is Part.None or Part.Clock or Part.System or Part.Chevron or Part.Desktop)
             ShowBarMenu();
@@ -783,6 +800,7 @@ internal sealed class SplitTaskbar : Form
             Part.Clock => DateTime.Now.ToString("D"),
             Part.Desktop => L.T("Desktop anzeigen", "Show desktop"),
             Part.Stats => StatsTooltip(),
+            Part.Self => L.T("SplitDesk – Klick: Einstellungen, Rechtsklick: Menü", "SplitDesk – click: settings, right-click: menu"),
             Part.Drives => L.T("Netzlaufwerke", "Network drives"),
             _ => null,
         };
@@ -824,6 +842,9 @@ internal sealed class SplitTaskbar : Form
                 break;
             case Part.Stats:
                 Win.Open("taskmgr.exe");
+                break;
+            case Part.Self:
+                if (button == MouseButtons.Left) SettingsRequested?.Invoke();
                 break;
             case Part.Drives:
                 if (_drivesFly.Visible || _drivesFly.JustClosed) { _drivesFly.CloseFlyout(); break; }

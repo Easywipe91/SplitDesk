@@ -129,7 +129,11 @@ internal sealed class TrayHost : IDisposable
     }
 
     private IEnumerable<MsNotifyIcon> Visible =>
-        _area?.TrayIcons.Where(i => !i.IsHidden) ?? Enumerable.Empty<MsNotifyIcon>();
+        _area?.TrayIcons.Where(i => !i.IsHidden && !IsOwn(i)) ?? Enumerable.Empty<MsNotifyIcon>();
+
+    /// <summary>Das eigene SplitDesk-Symbol hat einen festen Platz neben der Uhr.</summary>
+    private static bool IsOwn(MsNotifyIcon i) =>
+        !string.IsNullOrEmpty(i.Path) && string.Equals(i.Path, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
 
     // ---------------- Welche Symbole Windows direkt in der Leiste zeigt ----------------
 
