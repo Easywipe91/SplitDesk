@@ -169,7 +169,7 @@ internal sealed class SoundFlyout : BarFlyout
         _apps = Audio.Apps();
         _media = await Media.GetAsync();
         _net = Net.Current();
-        _drives = Net.MappedDrives();
+        _drives = new(); // Netzlaufwerke haben jetzt ein eigenes Symbol in der Taskleiste
         Brightness.RefreshAsync();
         _lastBytes = null;
         _rate = "";
@@ -980,5 +980,85 @@ internal sealed class CalendarFlyout : BarFlyout
                 break;
             }
         }
+    }
+}
+
+/// <summary>Verbundene Netzlaufwerke – Klick öffnet das Laufwerk im Explorer.</summary>
+internal sealed class DrivesFlyout : BarFlyout
+{
+    private List<Net.Drive> _drives = new();
+    private readonly List<Rectangle> _rows = new();
+    private Rectangle _manage;
+    private int _hover = -1;
+
+    public void ShowAt(Rectangle anchor, int barTop, Rectangle clamp, float s)
+    {
+        ScaleFonts(s);
+        _drives = Net.MappedDrives();
+        int w = R(320), pad = R(12), y = pad + R(30);
+        _rows.Clear();
+        foreach (var _ in _drives)
+        {
+            _rows.Add(new Rectangle(pad, y, w - 2 * pad, R(40)));
+            y += R(42);
+        }
+        if (_drives.Count == 0) y += R(40);
+        y += R(6);
+        _manage = new Rectangle(pad, y, w - 2 * pad, R(34));
+        y += R(34) + pad;
+        ShowAbove(anchor, barTop, clamp, new Size(w, y));
+    }
+
+    protected override void PaintContent(Graphics g)
+    {
+        using var white = new SolidBrush(Color.White);
+        using var gray = new SolidBrush(Color.FromArgb(165, 165, 170));
+        int pad = R(12);
+        Txt.Draw(g, L.T("Netzlaufwerke", "Network drives"), Big, white, new RectangleF(pad + R(4), pad - R(2), Width - 2 * pad, R(26)), Fx.LeftEllipsis);
+        if (_drives.Count == 0)
+            Txt.Draw(g, L.T("Keine Netzlaufwerke verbunden", "No network drives connected"), TextFont, gray,
+                new RectangleF(pad, pad + R(30), Width - 2 * pad, R(40)), Fx.Center);
+        for (int i = 0; i < _rows.Count && i < _drives.Count; i++)
+        {
+            var r = _rows[i];
+            var d = _drives[i];
+            Fx.FillRound(g, Color.FromArgb(_hover == i ? 32 : 16, 255, 255, 255), r, R(6));
+            Txt.Draw(g, "\uE8CE", Glyph16, white, new Rectangle(r.X + R(6), r.Y, R(30), r.Height), Fx.Center);
+            Txt.Draw(g, $"{d.Name}  ({d.Letter}:)", TextFont, white, new RectangleF(r.X + R(44), r.Y + R(3), r.Width - R(52), R(18)), Fx.LeftEllipsis);
+            Txt.Draw(g, d.Remote, TextFont, gray, new RectangleF(r.X + R(44), r.Y + R(20), r.Width - R(52), R(18)), Fx.LeftEllipsis);
+        }
+        Fx.FillRound(g, Color.FromArgb(_hover == 100 ? 34 : 20, 255, 255, 255), _manage, R(4));
+        Txt.Draw(g, "\uEC27", GlyphFont, white, new Rectangle(_manage.X + R(8), _manage.Y, R(18), _manage.Height), Fx.Center);
+        Txt.Draw(g, L.T("Dieser PC öffnen", "Open This PC"), TextFont, white,
+            new RectangleF(_manage.X + R(32), _manage.Y, _manage.Width - R(36), _manage.Height), Fx.LeftEllipsis);
+    }
+
+    private int HitIndex(Point p)
+    {
+        for (int i = 0; i < _rows.Count; i++) if (_rows[i].Contains(p)) return i;
+        return _manage.Contains(p) ? 100 : -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int i = HitIndex(e.Location);
+        if (i != _hover) { _hover = i; Invalidate(); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hover = -1;
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left) return;
+        int i = HitIndex(e.Location);
+        if (i == 100) { CloseFlyout(); Open("shell:MyComputerFolder"); }
+        else if (i >= 0 && i < _drives.Count) { CloseFlyout(); Open(_drives[i].Letter + ":\\"); }
     }
 }

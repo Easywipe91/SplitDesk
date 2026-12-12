@@ -444,6 +444,8 @@ internal sealed class TrayApp : ApplicationContext
             if (!_cfg.HideWindowsTaskbar && _tickCount % 4 == 0) CheckWorkArea();
             _games.Tick();
             if (_cfg.HideWindowsTaskbar && _tickCount % 3 == 0) _ = Notes.RefreshCountAsync();
+            if (_cfg.HideWindowsTaskbar && _tickCount % 30 == 0)
+                foreach (var bar in Bars) bar.CheckDrives();
             if (_cfg.HideWindowsTaskbar && _cfg.ShowSysStats && _tickCount % 4 == 0)
             {
                 SysStats.Sample(); // etwa alle 3 Sekunden

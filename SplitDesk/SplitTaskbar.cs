@@ -27,7 +27,7 @@ internal sealed class SplitTaskbar : Form
         public Rectangle Bounds;
     }
 
-    private enum Part { None, Start, Group, Chevron, Tray, System, Clock, Desktop, Stats }
+    private enum Part { None, Start, Group, Chevron, Tray, System, Clock, Desktop, Stats, Drives }
 
     private readonly record struct Hit(Part Part, Group? Group = null, MsNotifyIcon? Tray = null);
 
@@ -53,7 +53,10 @@ internal sealed class SplitTaskbar : Form
     private readonly List<IntPtr> _recent = new();
     private readonly List<(MsNotifyIcon icon, Rectangle rect)> _inlineTray = new();
 
-    private Rectangle _start, _chevron, _system, _clock, _desktop, _stats;
+    private Rectangle _start, _chevron, _system, _clock, _desktop, _stats, _drivesBtn;
+    private readonly DrivesFlyout _drivesFly = new();
+    private static int _driveCount = -1;
+    private static DateTime _driveCheck;
     private string _statsText = "";
     private Hit _hover, _pressed;
     private IntPtr _lastForeground;
@@ -449,6 +452,14 @@ internal sealed class SplitTaskbar : Form
         _system = new Rectangle(x - sysW, top, sysW, bh);
         x = _system.Left - R(2);
 
+        // Netzlaufwerke (nur wenn welche verbunden sind)
+        if (DriveCount() > 0)
+        {
+            _drivesBtn = new Rectangle(x - R(34), top, R(34), bh);
+            x = _drivesBtn.Left - R(2);
+        }
+        else _drivesBtn = Rectangle.Empty;
+
         // CPU/GPU: Auslastung und Temperatur
         if (_cfg().ShowSysStats && StatRows().Count > 0)
         {
@@ -618,6 +629,11 @@ internal sealed class SplitTaskbar : Form
         }
 
         if (!_stats.IsEmpty) DrawStats(g, white);
+        if (!_drivesBtn.IsEmpty)
+        {
+            DrawButton(g, _drivesBtn, new Hit(Part.Drives), _drivesFly.Visible);
+            Txt.Draw(g, "\uE8CE", _glyphFont, white, _drivesBtn, Fx.Center);
+        }
 
         // Desktop anzeigen
         if (_hover == new Hit(Part.Desktop))
@@ -654,6 +670,7 @@ internal sealed class SplitTaskbar : Form
             if (r.Contains(p)) return new Hit(Part.Tray, null, icon);
         if (_system.Contains(p)) return new Hit(Part.System);
         if (_stats.Contains(p)) return new Hit(Part.Stats);
+        if (_drivesBtn.Contains(p)) return new Hit(Part.Drives);
         if (_clock.Contains(p)) return new Hit(Part.Clock);
         if (_desktop.Contains(p)) return new Hit(Part.Desktop);
         return default;
@@ -771,6 +788,7 @@ internal sealed class SplitTaskbar : Form
             Part.Clock => DateTime.Now.ToString("D"),
             Part.Desktop => L.T("Desktop anzeigen", "Show desktop"),
             Part.Stats => StatsTooltip(),
+            Part.Drives => L.T("Netzlaufwerke", "Network drives"),
             _ => null,
         };
         if (text == _tipText) return;
@@ -811,6 +829,11 @@ internal sealed class SplitTaskbar : Form
                 break;
             case Part.Stats:
                 Win.Open("taskmgr.exe");
+                break;
+            case Part.Drives:
+                if (_drivesFly.Visible || _drivesFly.JustClosed) { _drivesFly.CloseFlyout(); break; }
+                HidePopups();
+                _drivesFly.ShowAt(RectangleToScreen(_drivesBtn), Top, PopupClamp(), _s);
                 break;
         }
     }
@@ -1105,6 +1128,25 @@ internal sealed class SplitTaskbar : Form
         if (text == _statsText) return;
         _statsText = text;
         Invalidate(_stats);
+    }
+
+    /// <summary>Anzahl verbundener Netzlaufwerke (höchstens alle 20 Sekunden neu gelesen).</summary>
+    private static int DriveCount()
+    {
+        if (_driveCount < 0 || (DateTime.UtcNow - _driveCheck).TotalSeconds > 20)
+        {
+            _driveCheck = DateTime.UtcNow;
+            try { _driveCount = Net.MappedDrives().Count; } catch { _driveCount = 0; }
+        }
+        return _driveCount;
+    }
+
+    /// <summary>Netzlaufwerke dazugekommen/weggefallen → Symbol ein-/ausblenden.</summary>
+    public void CheckDrives()
+    {
+        if (!Visible) return;
+        int before = _driveCount;
+        if ((DriveCount() > 0) != (before > 0)) { Relayout(); Invalidate(); }
     }
 
     private int BadgeWidth() => Notes.Count > 0 ? R(24) : 0;
