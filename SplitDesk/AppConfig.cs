@@ -65,6 +65,13 @@ internal sealed class AppConfig
     /// <summary>CPU/GPU-Auslastung und -Temperatur neben der Uhr (eigene Taskleiste).</summary>
     public bool ShowSysStats { get; set; } = true;
 
+    /// <summary>Zeilen der Systemanzeige (oben/unten): Name + bis zu zwei Werte.</summary>
+    public List<StatRow> StatRows { get; set; } = new()
+    {
+        new StatRow { Name = "CPU", A = "cpu.load", B = "cpu.temp" },
+        new StatRow { Name = "GPU", A = "gpu.load", B = "gpu.temp" },
+    };
+
     /// <summary>Form und Farbe des Startknopfs (siehe StartIcon).</summary>
     public int StartIconShape { get; set; }
     public int StartIconColor { get; set; }
@@ -258,4 +265,12 @@ internal sealed class AppRule
 
     [System.Text.Json.Serialization.JsonIgnore]
     public SlotKind Kind => Enum.TryParse(Slot, out SlotKind k) ? k : SlotKind.Full;
+}
+
+/// <summary>Eine Zeile der Systemanzeige. Werte: cpu.load, cpu.temp, gpu.load, gpu.temp, ram.load, hw:&lt;HWiNFO-Name&gt; oder leer.</summary>
+public sealed class StatRow
+{
+    public string Name { get; set; } = "";
+    public string A { get; set; } = "";
+    public string B { get; set; } = "";
 }

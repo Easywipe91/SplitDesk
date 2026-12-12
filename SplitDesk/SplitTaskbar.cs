@@ -449,9 +449,9 @@ internal sealed class SplitTaskbar : Form
         x = _system.Left - R(2);
 
         // CPU/GPU: Auslastung und Temperatur
-        if (_cfg().ShowSysStats)
+        if (_cfg().ShowSysStats && StatRows().Count > 0)
         {
-            int sw = TextRenderer.MeasureText("GPU  100%  100°", _clockFont).Width + R(14);
+            int sw = _statsWidth = NeededStatsWidth();
             _stats = new Rectangle(x - sw, top, sw, bh);
             x = _stats.Left - R(2);
         }
@@ -999,55 +999,81 @@ internal sealed class SplitTaskbar : Form
         Invalidate(_system);
     }
 
-    private static string Temp(float? t) => t is { } v ? $"{v:0}°" : "–";
+    private int _statsWidth;
 
-    private static string StatsLine(float? load, float? temp) =>
-        $"{(load is { } l ? $"{l:0}%" : "–")}  {Temp(temp)}";
+    /// <summary>Sichtbare Zeilen der Systemanzeige (max. 2).</summary>
+    private List<StatRow> StatRows() =>
+        _cfg().StatRows.Where(r => r.Name.Length > 0 || r.A.Length > 0 || r.B.Length > 0).Take(2).ToList();
+
+    private static (string values, float? temp) RowValues(StatRow r)
+    {
+        var a = SysStats.Format(r.A);
+        var b = SysStats.Format(r.B);
+        var text = string.Join("  ", new[] { a.text, b.text }.Where(t => t.Length > 0));
+        float? temp = a.temp is { } x && b.temp is { } y ? Math.Max(x, y) : a.temp ?? b.temp;
+        return (text, temp);
+    }
+
+    /// <summary>Benötigte Breite – Ziffern als „8“ gemessen, damit die Anzeige nicht bei jedem Wert springt.</summary>
+    private int NeededStatsWidth()
+    {
+        int w = R(40);
+        foreach (var r in StatRows())
+        {
+            var vals = RowValues(r).values;
+            var template = new string(vals.Select(c => char.IsDigit(c) ? '8' : c).ToArray());
+            if (template.Length < 9) template = template.PadLeft(9, '8');
+            int need = TextRenderer.MeasureText(r.Name + "  " + template, _clockFont).Width + R(14);
+            w = Math.Max(w, need);
+        }
+        return w;
+    }
 
     private void DrawStats(Graphics g, Brush white)
     {
         DrawButton(g, _stats, new Hit(Part.Stats), false);
+        var rows = StatRows();
         int lh = R(16), pad = R(7);
-        var r1 = new Rectangle(_stats.X + pad, _stats.Y + _stats.Height / 2 - lh, _stats.Width - 2 * pad, lh);
-        var r2 = new Rectangle(_stats.X + pad, _stats.Y + _stats.Height / 2, _stats.Width - 2 * pad, lh);
         using var gray = new SolidBrush(Color.FromArgb(175, 175, 180));
-        Txt.Draw(g, "CPU", _clockFont, gray, r1, Fx.LeftEllipsis);
-        Txt.Draw(g, "GPU", _clockFont, gray, r2, Fx.LeftEllipsis);
-        using var cpu = new SolidBrush(TempColor(SysStats.CpuTemp));
-        using var gpu = new SolidBrush(TempColor(SysStats.GpuTemp));
-        Txt.Draw(g, StatsLine(SysStats.CpuLoad, SysStats.CpuTemp), _clockFont, cpu, r1, RightAligned);
-        Txt.Draw(g, StatsLine(SysStats.GpuLoad, SysStats.GpuTemp), _clockFont, gpu, r2, RightAligned);
+        for (int i = 0; i < rows.Count; i++)
+        {
+            int y = rows.Count == 1 ? _stats.Y + (_stats.Height - lh) / 2
+                                    : _stats.Y + _stats.Height / 2 - lh + i * lh;
+            var r = new Rectangle(_stats.X + pad, y, _stats.Width - 2 * pad, lh);
+            var (values, temp) = RowValues(rows[i]);
+            if (rows[i].Name.Length > 0) Txt.Draw(g, rows[i].Name, _clockFont, gray, r, Fx.LeftEllipsis);
+            using var b = new SolidBrush(TempColor(temp));
+            Txt.Draw(g, values, _clockFont, b, r, RightAligned);
+        }
     }
 
     private static Color TempColor(float? t) =>
         t >= 90 ? Color.FromArgb(255, 110, 100) : t >= 80 ? Color.FromArgb(255, 180, 80) : Color.White;
 
-    private static string StatsTooltip()
+    private string StatsTooltip()
     {
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"CPU: {StatsLine(SysStats.CpuLoad, SysStats.CpuTemp)}");
-        sb.AppendLine($"GPU: {StatsLine(SysStats.GpuLoad, SysStats.GpuTemp)}");
-        sb.Append($"RAM: {(SysStats.RamLoad is { } r ? $"{r}%" : "–")}");
-        if (!SysStats.HwInfoFound)
-            sb.Append(L.T("\nCPU-Temperatur: HWiNFO mit „Shared Memory Support“ starten",
-                          "\nCPU temperature: run HWiNFO with \"Shared Memory Support\""));
+        foreach (var r in StatRows()) sb.AppendLine($"{r.Name}: {RowValues(r).values}");
+        sb.Append($"RAM: {SysStats.Format("ram.load").text}");
+        if (!SysStats.HwRegistryFound && !SysStats.HwInfoFound)
+            sb.Append(L.T("\nCPU-Temperatur: in HWiNFO beim Sensor „Report value in Gadget“ aktivieren",
+                          "\nCPU temperature: enable \"Report value in Gadget\" for the sensor in HWiNFO"));
         sb.Append(L.T("\nKlick: Task-Manager", "\nClick: Task Manager"));
         return sb.ToString();
-    }
-
-    /// <summary>Einstellungen geändert (z. B. Systemanzeige an/aus) → neu anordnen.</summary>
-    public void ApplySettings()
-    {
-        if (!Visible) return;
-        Relayout();
-        Invalidate();
     }
 
     /// <summary>Neue Messwerte → nur die Anzeige neu zeichnen, wenn sich etwas geändert hat.</summary>
     public void UpdateStats()
     {
         if (_stats.IsEmpty || !Visible) return;
-        var text = StatsLine(SysStats.CpuLoad, SysStats.CpuTemp) + StatsLine(SysStats.GpuLoad, SysStats.GpuTemp);
+        int need = NeededStatsWidth();
+        if (need > _statsWidth || need < _statsWidth - R(16))
+        {
+            Relayout();
+            Invalidate();
+            return;
+        }
+        var text = string.Concat(StatRows().Select(r => RowValues(r).values));
         if (text == _statsText) return;
         _statsText = text;
         Invalidate(_stats);

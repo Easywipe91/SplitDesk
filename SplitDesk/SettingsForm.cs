@@ -112,6 +112,7 @@ internal sealed class SettingsForm : Form
         Controls.Add(tabs);
         BuildGeneral(Page(tabs, L.T("Allgemein", "General")));
         BuildTaskbar(Page(tabs, L.T("Taskleiste", "Taskbar")));
+        BuildStats(Page(tabs, L.T("System", "System")));
         BuildRules(Page(tabs, L.T("Programme", "Programs")));
         BuildGames(Page(tabs, L.T("Spiele", "Games")));
         BuildKeys(Page(tabs, L.T("Tastenkürzel", "Shortcuts")));
@@ -214,8 +215,6 @@ internal sealed class SettingsForm : Form
         Check(p, _ownStart, L.T("Eigenes Startmenü (Start-Knopf und Win-Taste)", "Own start menu (Start button and Win key)"), 136, 30);
         Bind(_ownStart, v => _cfg().OwnStartMenu = v);
 
-        Check(p, _sysStats, L.T("CPU/GPU-Auslastung und Temperatur neben der Uhr", "CPU/GPU load and temperature next to the clock"), 204, 30);
-        Bind(_sysStats, v => _cfg().ShowSysStats = v);
 
         _startIconLabel.Text = L.T("Startknopf:", "Start button:");
         _startIconLabel.AutoSize = true;
@@ -248,6 +247,107 @@ internal sealed class SettingsForm : Form
             _startPreview.Invalidate();
             Changed();
         };
+    }
+
+    // ---------------- Systemanzeige neben der Uhr ----------------
+
+    private sealed record StatChoice(string Key, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    private readonly TextBox[] _statName = { new(), new() };
+    private readonly ComboBox[] _statA = { new(), new() };
+    private readonly ComboBox[] _statB = { new(), new() };
+
+    private void BuildStats(Control p)
+    {
+        Check(p, _sysStats, L.T("Systemanzeige neben der Uhr (eigene Taskleiste)", "System info next to the clock (own taskbar)"), 14);
+        Bind(_sysStats, v => { _cfg().ShowSysStats = v; UpdateStatsEnabled(); });
+
+        Lbl(p, L.T("Name", "Name"), 14, 52);
+        Lbl(p, L.T("Wert 1", "Value 1"), 96, 52);
+        Lbl(p, L.T("Wert 2", "Value 2"), 276, 52);
+        for (int i = 0; i < 2; i++)
+        {
+            int y = 72 + i * 34, row = i;
+            Place(p, _statName[i], 14, y, 72);
+            _statA[i].DropDownStyle = _statB[i].DropDownStyle = ComboBoxStyle.DropDownList;
+            _statA[i].DropDownWidth = _statB[i].DropDownWidth = 300;
+            Place(p, _statA[i], 96, y, 172);
+            Place(p, _statB[i], 276, y, 172);
+            _statName[i].TextChanged += (_, _) =>
+            {
+                if (_loading) return;
+                StatRowAt(row).Name = _statName[row].Text.Trim();
+                Changed();
+            };
+            _statA[i].SelectedIndexChanged += (_, _) =>
+            {
+                if (_loading || _statA[row].SelectedItem is not StatChoice c) return;
+                StatRowAt(row).A = c.Key;
+                Changed();
+            };
+            _statB[i].SelectedIndexChanged += (_, _) =>
+            {
+                if (_loading || _statB[row].SelectedItem is not StatChoice c) return;
+                StatRowAt(row).B = c.Key;
+                Changed();
+            };
+        }
+
+        var reload = new Button { Text = L.T("HWiNFO-Sensoren neu laden", "Reload HWiNFO sensors") };
+        Place(p, reload, 14, 148, 200, 27);
+        reload.Click += (_, _) => LoadStatChoices();
+
+        HintBox(p, L.T("Weitere Werte (Temperaturen, Lüfter, Takt, Watt …) kommen aus HWiNFO: dort in den Sensoren beim gewünschten Wert " +
+                    "per Rechtsklick „Report value in Gadget“ aktivieren – wie fürs Stream-Deck-Plugin. HWiNFO muss dafür laufen. " +
+                    "Eine Zeile mit leerem Namen und leeren Werten wird ausgeblendet.",
+                    "More values (temperatures, fans, clocks, watts …) come from HWiNFO: in its sensors, right-click a value and enable " +
+                    "\"Report value in Gadget\" – just like for the Stream Deck plugin. HWiNFO has to be running. " +
+                    "A row with an empty name and empty values is hidden."), 186, 96);
+    }
+
+    private StatRow StatRowAt(int i)
+    {
+        var rows = _cfg().StatRows;
+        while (rows.Count <= i) rows.Add(new StatRow());
+        return rows[i];
+    }
+
+    private void LoadStatChoices()
+    {
+        bool was = _loading;
+        _loading = true;
+        var choices = SysStats.Choices().Select(c => new StatChoice(c.key, c.name)).ToList();
+        for (int i = 0; i < 2; i++)
+        {
+            var row = StatRowAt(i);
+            _statName[i].Text = row.Name;
+            Fill(_statA[i], row.A);
+            Fill(_statB[i], row.B);
+        }
+        _loading = was;
+        UpdateStatsEnabled();
+
+        void Fill(ComboBox box, string key)
+        {
+            box.Items.Clear();
+            box.Items.AddRange(choices.ToArray<object>());
+            var sel = choices.FirstOrDefault(c => c.Key == key);
+            if (sel == null && key.Length > 0)
+            {
+                sel = new StatChoice(key, key.StartsWith("hw:") ? $"HWiNFO: {key[3..]} " + L.T("(nicht gefunden)", "(not found)") : key);
+                box.Items.Add(sel);
+            }
+            box.SelectedItem = sel ?? choices[0];
+        }
+    }
+
+    private void UpdateStatsEnabled()
+    {
+        bool on = _sysStats.Checked;
+        for (int i = 0; i < 2; i++) _statName[i].Enabled = _statA[i].Enabled = _statB[i].Enabled = on;
     }
 
     private void BuildRules(Control p)
@@ -361,6 +461,9 @@ internal sealed class SettingsForm : Form
             ForeColor = color ?? SystemColors.GrayText,
             AutoSize = false,
         }, 12, y, 428, 36);
+
+    private static void HintBox(Control parent, string text, int y, int h) =>
+        Place(parent, new Label { Text = text, ForeColor = SystemColors.GrayText, AutoSize = false }, 12, y, 428, h);
 
     private static void Place(Control parent, Control c, int x, int y, int w = 0, int h = 0)
     {
@@ -713,7 +816,7 @@ internal sealed class SettingsForm : Form
         _transp.Enabled = _transpLabel.Enabled = _transpValue.Enabled = _blur.Enabled = own;
         _ownStart.Enabled = own;
         _startShape.Enabled = _startColor.Enabled = _startIconLabel.Enabled = own;
-        _sysStats.Enabled = own;
+
     }
 
     /// <summary>Alle Felder aus der aktuellen Konfiguration füllen.</summary>
@@ -734,6 +837,7 @@ internal sealed class SettingsForm : Form
             _ownBar.Checked = cfg.HideWindowsTaskbar;
             _ownStart.Checked = cfg.OwnStartMenu;
             _sysStats.Checked = cfg.ShowSysStats;
+            LoadStatChoices();
             _startShape.SelectedIndex = Math.Clamp(cfg.StartIconShape, 0, StartIcon.Shapes.Length - 1);
             _startColor.SelectedIndex = Math.Clamp(cfg.StartIconColor, 0, StartIcon.ColorNames.Length - 1);
             _startPreview.Invalidate();

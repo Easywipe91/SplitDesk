@@ -26,13 +26,105 @@ internal static class SysStats
     private static string _luid = "";
     private static bool _adapterChecked;
 
-    /// <summary>Einmal pro Sekunde aufrufen.</summary>
+    /// <summary>HWiNFO-Sensoren mit „Report value in Gadget“ (Name → roher Wert + Einheit).</summary>
+    public static Dictionary<string, (double raw, string unit)> HwSensors { get; private set; } = new();
+
+    /// <summary>Regelmäßig aufrufen.</summary>
     public static void Sample()
     {
         SampleCpu();
         SampleRam();
         SampleGpu();
-        SampleHwInfo();
+        SampleHwRegistry();
+        if (CpuTemp == null || !HwRegistryFound) SampleHwInfo();
+    }
+
+    // ---------------- HWiNFO über die Registry ----------------
+    // HWiNFO schreibt Sensoren mit „Report value in Gadget“ nach HKCU\Software\HWiNFO64\VSB
+    // (LabelN, ValueN, ValueRawN) – so liest es auch das Stream-Deck-Plugin „HWiNFO Reader“.
+
+    public static bool HwRegistryFound { get; private set; }
+
+    private static readonly string[] CpuTempNames =
+        { "CPU (Tctl/Tdie)", "CPU Die (average)", "CPU Package", "CPU (Tctl)", "CPU (Tdie)", "CPU CCD1 (Tdie)", "CPU" };
+
+    private static void SampleHwRegistry()
+    {
+        var map = new Dictionary<string, (double, string)>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\HWiNFO64\VSB");
+            if (key != null)
+            {
+                foreach (var name in key.GetValueNames())
+                {
+                    if (!name.StartsWith("Label", StringComparison.Ordinal)) continue;
+                    var idx = name[5..];
+                    var label = key.GetValue(name) as string;
+                    var rawText = key.GetValue("ValueRaw" + idx)?.ToString();
+                    var shown = key.GetValue("Value" + idx)?.ToString() ?? "";
+                    if (string.IsNullOrWhiteSpace(label) || rawText == null) continue;
+                    if (!double.TryParse(rawText.Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out var raw)) continue;
+                    // Einheit aus dem angezeigten Wert („54 °C“, „35 %“, „120 W“); HWiNFO schreibt ° teils kaputt
+                    var unit = new string(shown.SkipWhile(c => char.IsDigit(c) || c is '.' or ',' or '-' or ' ').ToArray())
+                        .Replace("\uFFFD", "°").Trim();
+                    map.TryAdd(label.Trim(), (raw, unit));
+                }
+            }
+        }
+        catch { }
+        HwSensors = map;
+        bool found = map.Count > 0;
+        if (found != HwRegistryFound) Log.Write(found ? $"Systemanzeige: HWiNFO-Gadget-Werte gefunden ({map.Count})" : "Systemanzeige: keine HWiNFO-Gadget-Werte");
+        HwRegistryFound = found;
+
+        foreach (var n in CpuTempNames)
+            if (map.TryGetValue(n, out var v) && (v.Item2.Contains('°') || v.Item2.EndsWith("C")))
+            {
+                CpuTemp = (float)v.Item1;
+                return;
+            }
+    }
+
+    /// <summary>Text und (für die Farbe) Temperatur eines Werts der Systemanzeige.</summary>
+    public static (string text, float? temp) Format(string key)
+    {
+        switch (key)
+        {
+            case "": return ("", null);
+            case "cpu.load": return (CpuLoad is { } c ? $"{c:0}%" : "–", null);
+            case "gpu.load": return (GpuLoad is { } g ? $"{g:0}%" : "–", null);
+            case "ram.load": return (RamLoad is { } r ? $"{r}%" : "–", null);
+            case "cpu.temp": return (CpuTemp is { } ct ? $"{ct:0}°" : "–", CpuTemp);
+            case "gpu.temp": return (GpuTemp is { } gt ? $"{gt:0}°" : "–", GpuTemp);
+        }
+        if (key.StartsWith("hw:") && HwSensors.TryGetValue(key[3..], out var hw))
+        {
+            bool isTemp = hw.unit.Contains('°');
+            string unit = isTemp ? "°" : hw.unit == "%" ? "%" : hw.unit.Length > 0 ? " " + hw.unit : "";
+            string num = Math.Abs(hw.raw) >= 100 || isTemp || hw.unit == "%" ? $"{hw.raw:0}" : $"{hw.raw:0.#}";
+            return (num + unit, isTemp ? (float)hw.raw : null);
+        }
+        return ("–", null);
+    }
+
+    /// <summary>Auswahl für die Einstellungen: eingebaute Werte + alle HWiNFO-Gadget-Sensoren.</summary>
+    public static List<(string key, string name)> Choices()
+    {
+        if (HwSensors.Count == 0) SampleHwRegistry();
+        var list = new List<(string, string)>
+        {
+            ("", L.T("(leer)", "(empty)")),
+            ("cpu.load", L.T("CPU-Auslastung", "CPU load")),
+            ("cpu.temp", L.T("CPU-Temperatur (HWiNFO)", "CPU temperature (HWiNFO)")),
+            ("gpu.load", L.T("GPU-Auslastung", "GPU load")),
+            ("gpu.temp", L.T("GPU-Temperatur", "GPU temperature")),
+            ("ram.load", L.T("RAM-Auslastung", "RAM usage")),
+        };
+        foreach (var (name, v) in HwSensors.OrderBy(k => k.Key, StringComparer.CurrentCultureIgnoreCase))
+            list.Add(("hw:" + name, $"HWiNFO: {name} ({v.unit})"));
+        return list;
     }
 
     // ---------------- CPU-Auslastung ----------------

@@ -184,7 +184,7 @@ internal static class Theme
             int x = 0;
             foreach (TabPage p in _tabs.TabPages)
             {
-                int w = TextRenderer.MeasureText(g, p.Text, Font).Width + 24;
+                int w = TextRenderer.MeasureText(g, p.Text, Font).Width + 18;
                 _rects.Add(new Rectangle(x, 0, w, Height));
                 x += w + 2;
             }
