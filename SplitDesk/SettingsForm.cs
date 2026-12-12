@@ -20,6 +20,7 @@ internal sealed class SettingsForm : Form
     // Taskleiste
     private readonly CheckBox _ownBar = new();
     private readonly CheckBox _ownStart = new();
+    private readonly CheckBox _sysStats = new();
     private readonly Label _startIconLabel = new();
     private readonly ComboBox _startShape = new();
     private readonly ComboBox _startColor = new();
@@ -212,6 +213,9 @@ internal sealed class SettingsForm : Form
         Check(p, _blur, L.T("Hintergrund unscharf (Acrylic)", "Blurred background (acrylic)"), 110, 30);
         Check(p, _ownStart, L.T("Eigenes Startmenü (Start-Knopf und Win-Taste)", "Own start menu (Start button and Win key)"), 136, 30);
         Bind(_ownStart, v => _cfg().OwnStartMenu = v);
+
+        Check(p, _sysStats, L.T("CPU/GPU-Auslastung und Temperatur neben der Uhr", "CPU/GPU load and temperature next to the clock"), 204, 30);
+        Bind(_sysStats, v => _cfg().ShowSysStats = v);
 
         _startIconLabel.Text = L.T("Startknopf:", "Start button:");
         _startIconLabel.AutoSize = true;
@@ -709,6 +713,7 @@ internal sealed class SettingsForm : Form
         _transp.Enabled = _transpLabel.Enabled = _transpValue.Enabled = _blur.Enabled = own;
         _ownStart.Enabled = own;
         _startShape.Enabled = _startColor.Enabled = _startIconLabel.Enabled = own;
+        _sysStats.Enabled = own;
     }
 
     /// <summary>Alle Felder aus der aktuellen Konfiguration füllen.</summary>
@@ -728,6 +733,7 @@ internal sealed class SettingsForm : Form
             _remember.Checked = cfg.RememberPlaces;
             _ownBar.Checked = cfg.HideWindowsTaskbar;
             _ownStart.Checked = cfg.OwnStartMenu;
+            _sysStats.Checked = cfg.ShowSysStats;
             _startShape.SelectedIndex = Math.Clamp(cfg.StartIconShape, 0, StartIcon.Shapes.Length - 1);
             _startColor.SelectedIndex = Math.Clamp(cfg.StartIconColor, 0, StartIcon.ColorNames.Length - 1);
             _startPreview.Invalidate();

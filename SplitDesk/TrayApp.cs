@@ -387,7 +387,7 @@ internal sealed class TrayApp : ApplicationContext
     private void OnSettingsChanged()
     {
         _cfg.Save();
-        foreach (var bar in Bars) bar.Invalidate(); // z. B. neues Start-Symbol
+        foreach (var bar in Bars) bar.ApplySettings(); // z. B. neues Start-Symbol, Systemanzeige
         ApplyWindowsSnap();
         ApplyNewLayout();
         if (!_cfg.ClipCursorInGames) _games.ReleaseCursor();
@@ -437,6 +437,11 @@ internal sealed class TrayApp : ApplicationContext
             if (!_cfg.HideWindowsTaskbar && _tickCount % 4 == 0) CheckWorkArea();
             _games.Tick();
             if (_cfg.HideWindowsTaskbar && _tickCount % 3 == 0) _ = Notes.RefreshCountAsync();
+            if (_cfg.HideWindowsTaskbar && _cfg.ShowSysStats && _tickCount % 4 == 0)
+            {
+                SysStats.Sample(); // etwa alle 3 Sekunden
+                foreach (var bar in Bars) bar.UpdateStats();
+            }
             foreach (var bar in Bars)
             {
                 if (!bar.Visible) continue;

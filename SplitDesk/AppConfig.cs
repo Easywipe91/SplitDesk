@@ -62,6 +62,9 @@ internal sealed class AppConfig
     /// <summary>Autostart über geplante Aufgabe mit Adminrechten (schneller, kann auch Admin-Fenster verwalten).</summary>
     public bool FastStart { get; set; }
 
+    /// <summary>CPU/GPU-Auslastung und -Temperatur neben der Uhr (eigene Taskleiste).</summary>
+    public bool ShowSysStats { get; set; } = true;
+
     /// <summary>Form und Farbe des Startknopfs (siehe StartIcon).</summary>
     public int StartIconShape { get; set; }
     public int StartIconColor { get; set; }

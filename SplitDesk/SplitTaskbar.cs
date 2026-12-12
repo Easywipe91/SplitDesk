@@ -27,7 +27,7 @@ internal sealed class SplitTaskbar : Form
         public Rectangle Bounds;
     }
 
-    private enum Part { None, Start, Group, Chevron, Tray, System, Clock, Desktop }
+    private enum Part { None, Start, Group, Chevron, Tray, System, Clock, Desktop, Stats }
 
     private readonly record struct Hit(Part Part, Group? Group = null, MsNotifyIcon? Tray = null);
 
@@ -53,7 +53,8 @@ internal sealed class SplitTaskbar : Form
     private readonly List<IntPtr> _recent = new();
     private readonly List<(MsNotifyIcon icon, Rectangle rect)> _inlineTray = new();
 
-    private Rectangle _start, _chevron, _system, _clock, _desktop;
+    private Rectangle _start, _chevron, _system, _clock, _desktop, _stats;
+    private string _statsText = "";
     private Hit _hover, _pressed;
     private IntPtr _lastForeground;
     private Bitmap? _buffer;
@@ -447,6 +448,15 @@ internal sealed class SplitTaskbar : Form
         _system = new Rectangle(x - R(64), top, R(64), bh);
         x = _system.Left - R(2);
 
+        // CPU/GPU: Auslastung und Temperatur
+        if (_cfg().ShowSysStats)
+        {
+            int sw = TextRenderer.MeasureText("GPU  100%  100°", _clockFont).Width + R(14);
+            _stats = new Rectangle(x - sw, top, sw, bh);
+            x = _stats.Left - R(2);
+        }
+        else _stats = Rectangle.Empty;
+
         _inlineTray.Clear();
         var pinned = _tray.Running ? _tray.Pinned : Array.Empty<MsNotifyIcon>();
         for (int i = pinned.Count - 1; i >= 0; i--)
@@ -602,6 +612,8 @@ internal sealed class SplitTaskbar : Form
             Txt.Draw(g, parts[1], _clockFont, white, r2, RightAligned);
         }
 
+        if (!_stats.IsEmpty) DrawStats(g, white);
+
         // Desktop anzeigen
         if (_hover == new Hit(Part.Desktop))
             using (var b = new SolidBrush(Color.FromArgb(18, 255, 255, 255)))
@@ -636,6 +648,7 @@ internal sealed class SplitTaskbar : Form
         foreach (var (icon, r) in _inlineTray)
             if (r.Contains(p)) return new Hit(Part.Tray, null, icon);
         if (_system.Contains(p)) return new Hit(Part.System);
+        if (_stats.Contains(p)) return new Hit(Part.Stats);
         if (_clock.Contains(p)) return new Hit(Part.Clock);
         if (_desktop.Contains(p)) return new Hit(Part.Desktop);
         return default;
@@ -752,6 +765,7 @@ internal sealed class SplitTaskbar : Form
             Part.Tray => hit.Tray?.Title,
             Part.Clock => DateTime.Now.ToString("D"),
             Part.Desktop => L.T("Desktop anzeigen", "Show desktop"),
+            Part.Stats => StatsTooltip(),
             _ => null,
         };
         if (text == _tipText) return;
@@ -787,6 +801,9 @@ internal sealed class SplitTaskbar : Form
                 break;
             case Part.Desktop:
                 Win.Tap(Native.VK_LWIN, (byte)'D');
+                break;
+            case Part.Stats:
+                Win.Open("taskmgr.exe");
                 break;
         }
     }
@@ -980,6 +997,60 @@ internal sealed class SplitTaskbar : Form
         if (glyph == _volumeGlyph) return;
         _volumeGlyph = glyph;
         Invalidate(_system);
+    }
+
+    private static string Temp(float? t) => t is { } v ? $"{v:0}°" : "–";
+
+    private static string StatsLine(float? load, float? temp) =>
+        $"{(load is { } l ? $"{l:0}%" : "–")}  {Temp(temp)}";
+
+    private void DrawStats(Graphics g, Brush white)
+    {
+        DrawButton(g, _stats, new Hit(Part.Stats), false);
+        int lh = R(16), pad = R(7);
+        var r1 = new Rectangle(_stats.X + pad, _stats.Y + _stats.Height / 2 - lh, _stats.Width - 2 * pad, lh);
+        var r2 = new Rectangle(_stats.X + pad, _stats.Y + _stats.Height / 2, _stats.Width - 2 * pad, lh);
+        using var gray = new SolidBrush(Color.FromArgb(175, 175, 180));
+        Txt.Draw(g, "CPU", _clockFont, gray, r1, Fx.LeftEllipsis);
+        Txt.Draw(g, "GPU", _clockFont, gray, r2, Fx.LeftEllipsis);
+        using var cpu = new SolidBrush(TempColor(SysStats.CpuTemp));
+        using var gpu = new SolidBrush(TempColor(SysStats.GpuTemp));
+        Txt.Draw(g, StatsLine(SysStats.CpuLoad, SysStats.CpuTemp), _clockFont, cpu, r1, RightAligned);
+        Txt.Draw(g, StatsLine(SysStats.GpuLoad, SysStats.GpuTemp), _clockFont, gpu, r2, RightAligned);
+    }
+
+    private static Color TempColor(float? t) =>
+        t >= 90 ? Color.FromArgb(255, 110, 100) : t >= 80 ? Color.FromArgb(255, 180, 80) : Color.White;
+
+    private static string StatsTooltip()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"CPU: {StatsLine(SysStats.CpuLoad, SysStats.CpuTemp)}");
+        sb.AppendLine($"GPU: {StatsLine(SysStats.GpuLoad, SysStats.GpuTemp)}");
+        sb.Append($"RAM: {(SysStats.RamLoad is { } r ? $"{r}%" : "–")}");
+        if (!SysStats.HwInfoFound)
+            sb.Append(L.T("\nCPU-Temperatur: HWiNFO mit „Shared Memory Support“ starten",
+                          "\nCPU temperature: run HWiNFO with \"Shared Memory Support\""));
+        sb.Append(L.T("\nKlick: Task-Manager", "\nClick: Task Manager"));
+        return sb.ToString();
+    }
+
+    /// <summary>Einstellungen geändert (z. B. Systemanzeige an/aus) → neu anordnen.</summary>
+    public void ApplySettings()
+    {
+        if (!Visible) return;
+        Relayout();
+        Invalidate();
+    }
+
+    /// <summary>Neue Messwerte → nur die Anzeige neu zeichnen, wenn sich etwas geändert hat.</summary>
+    public void UpdateStats()
+    {
+        if (_stats.IsEmpty || !Visible) return;
+        var text = StatsLine(SysStats.CpuLoad, SysStats.CpuTemp) + StatsLine(SysStats.GpuLoad, SysStats.GpuTemp);
+        if (text == _statsText) return;
+        _statsText = text;
+        Invalidate(_stats);
     }
 
     private int BadgeWidth() => Notes.Count > 0 ? R(24) : 0;
