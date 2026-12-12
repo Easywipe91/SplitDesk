@@ -434,8 +434,9 @@ internal sealed class SplitTaskbar : Form
         int bw = R(40), bh = R(40), top = (h - bh) / 2;
 
         int x = w;
-        _desktop = new Rectangle(x - R(12), 0, R(12), h);
-        x = _desktop.Left - R(2);
+        // Kein „Desktop anzeigen“-Knopf mehr (auf Wunsch entfernt) – nur etwas Rand
+        _desktop = Rectangle.Empty;
+        x -= R(6);
 
         var parts = (_clockText.Length > 0 ? _clockText : DateTime.Now.ToString("t") + "|" + DateTime.Now.ToString("d")).Split('|');
         int textW;
@@ -635,12 +636,6 @@ internal sealed class SplitTaskbar : Form
             Txt.Draw(g, "\uE8CE", _glyphFont, white, _drivesBtn, Fx.Center);
         }
 
-        // Desktop anzeigen
-        if (_hover == new Hit(Part.Desktop))
-            using (var b = new SolidBrush(Color.FromArgb(18, 255, 255, 255)))
-                g.FillRectangle(b, _desktop);
-        using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255), Math.Max(1, R(1))))
-            g.DrawLine(pen, _desktop.Left, _desktop.Top + R(14), _desktop.Left, _desktop.Bottom - R(14));
     }
 
     private static readonly StringFormat RightAligned = new()
