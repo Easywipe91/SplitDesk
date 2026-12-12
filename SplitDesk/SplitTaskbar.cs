@@ -982,6 +982,40 @@ internal sealed class SplitTaskbar : Form
         catch { /* Start fehlgeschlagen oder Admin-Abfrage abgelehnt */ }
     }
 
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern bool SHObjectProperties(IntPtr hwnd, uint type, string name, string? page);
+
+    private static void ShowInExplorer(string path)
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }
+        catch (Exception ex) { Log.Write("Speicherort öffnen: " + ex.Message); }
+    }
+
+    private void ShowProperties(string path)
+    {
+        try { SHObjectProperties(Handle, 2 /*SHOP_FILEPATH*/, path, null); }
+        catch (Exception ex) { Log.Write("Eigenschaften: " + ex.Message); }
+    }
+
+    /// <summary>„Task beenden“ wie in Windows 11: Prozess(e) der Fenster sofort beenden, auch wenn sie hängen.</summary>
+    private static void EndTask(List<IntPtr> windows)
+    {
+        foreach (var pid in windows.Select(Win.Pid).Distinct())
+        {
+            try
+            {
+                using var p = Process.GetProcessById((int)pid);
+                if (p.Id == Environment.ProcessId) continue;
+                Log.Write($"Task beenden: {p.ProcessName} ({pid})");
+                p.Kill();
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Task beenden fehlgeschlagen ({pid}): {ex.Message}");
+            }
+        }
+    }
+
     /// <summary>Mittelklick: Fenster schließen – bei mehreren das zuletzt aktive.</summary>
     private void CloseGroupWindow(Group g)
     {
@@ -1229,6 +1263,19 @@ internal sealed class SplitTaskbar : Form
             Click = () => Launch(g),
         });
 
+        // Programmdatei (für Admin-Start, Speicherort, Eigenschaften)
+        string? file = g.Pin?.Target is { Length: > 0 } pt && File.Exists(pt) ? pt
+                     : g.ExePath is { } ep && File.Exists(ep) ? ep : null;
+        string? propsFile = g.Pin?.Launch is { } pl && pl.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(pl) ? pl : file;
+        bool store = file == null || Pins.IsPackagedPath(file);
+
+        if (!store)
+            items.Add(new MenuPopup.Item { Text = L.T("Als Administrator ausführen", "Run as administrator"), Glyph = "\uE7EF", Click = () => Launch(g, admin: true) });
+        if (file != null)
+            items.Add(new MenuPopup.Item { Text = L.T("Dateispeicherort öffnen", "Open file location"), Glyph = "\uE838", Click = () => ShowInExplorer(file) });
+        if (propsFile != null)
+            items.Add(new MenuPopup.Item { Text = L.T("Eigenschaften", "Properties"), Glyph = "\uE946", Click = () => ShowProperties(propsFile) });
+
         if (g.Pin != null)
             items.Add(new MenuPopup.Item { Text = L.T("Von Taskleiste lösen", "Unpin from taskbar"), Glyph = "\uE77A", Click = () => Unpin(g) });
         else if (g.ExePath != null || g.Aumid != null)
@@ -1243,6 +1290,7 @@ internal sealed class SplitTaskbar : Form
             items.Add(new MenuPopup.Item { Text = L.T("Links andocken", "Dock left"), Glyph = "\uE72B", Click = () => DockRequested?.Invoke(target, true) });
             items.Add(new MenuPopup.Item { Text = L.T("Rechts andocken", "Dock right"), Glyph = "\uE72A", Click = () => DockRequested?.Invoke(target, false) });
             items.Add(MenuPopup.Item.Sep());
+            items.Add(new MenuPopup.Item { Text = L.T("Task beenden", "End task"), Glyph = "\uE74D", Click = () => EndTask(windows) });
             items.Add(new MenuPopup.Item
             {
                 Text = windows.Count > 1 ? L.T("Alle Fenster schließen", "Close all windows") : L.T("Fenster schließen", "Close window"),
