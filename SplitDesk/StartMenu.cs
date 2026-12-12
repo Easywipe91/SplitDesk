@@ -229,7 +229,8 @@ internal sealed class StartMenu : BarFlyout
         Invalidate();
 
         _all = await AppCatalog.GetAsync();
-        if (_mode != Mode.Pins) { BuildRows(); Invalidate(); }
+        if (RepairPins()) { BuildRows(); Invalidate(); }
+        else if (_mode != Mode.Pins) { BuildRows(); Invalidate(); }
     }
 
     // ---------------- Daten ----------------
@@ -244,6 +245,31 @@ internal sealed class StartMenu : BarFlyout
             .Select(p => new PinEntry { Path = p.Launch, Name = p.Name })
             .ToList();
         cfg.Save();
+    }
+
+    /// <summary>
+    /// Angeheftete Einträge reparieren: Store-Apps mit Versionsordner → feste App-ID; Verknüpfungen, die es nicht
+    /// mehr gibt (z. B. von der Taskleiste gelöst) → gleichnamiges Programm aus „Alle Programme“.
+    /// </summary>
+    private bool RepairPins()
+    {
+        var cfg = _cfg();
+        if (cfg.StartPins == null) return false;
+        bool changed = false;
+        foreach (var p in cfg.StartPins)
+        {
+            string? fixedPath = null;
+            if (Pins.IsPackagedPath(p.Path) && !File.Exists(p.Path))
+                fixedPath = Pins.PackagedLaunch(p.Path);
+            else if (Path.IsPathRooted(p.Path) && !File.Exists(p.Path) && !Directory.Exists(p.Path))
+                fixedPath = _all.FirstOrDefault(e => e.Name.Equals(p.Name, StringComparison.CurrentCultureIgnoreCase))?.Launch;
+            if (fixedPath == null || fixedPath == p.Path) continue;
+            Log.Write($"Startmenü-Pin repariert: {p.Path} → {fixedPath}");
+            p.Path = fixedPath;
+            changed = true;
+        }
+        if (changed) cfg.Save();
+        return changed;
     }
 
     private void BuildRows()
