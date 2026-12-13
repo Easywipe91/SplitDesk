@@ -15,6 +15,7 @@ internal sealed class GameManager : IDisposable
     private ITaskbarList2? _taskbarList;
     private bool _clipActive;
     private bool _gameForeground;
+    public bool IsGameForeground => _gameForeground;
 
     /// <summary>Per Hotkey abschaltbar, falls die Maus mal raus muss.</summary>
     public bool ClipEnabled { get; set; } = true;

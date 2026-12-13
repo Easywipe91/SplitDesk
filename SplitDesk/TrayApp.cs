@@ -16,6 +16,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly TaskbarHider _hider = new();
     private readonly TrayHost _trayHost = new();
     private readonly GameManager _games;
+    private int _statsBusy;
     private readonly ZoneManager _zones;
     private readonly NotifyIcon _tray;
     private SettingsForm? _settings;
@@ -449,8 +450,18 @@ internal sealed class TrayApp : ApplicationContext
                 foreach (var bar in Bars) bar.CheckDrives();
             if (_cfg.HideWindowsTaskbar && _cfg.ShowSysStats && _tickCount % 4 == 0)
             {
-                SysStats.Sample(); // etwa alle 3 Sekunden
-                foreach (var bar in Bars) bar.UpdateStats();
+                // etwa alle 3 Sekunden, im Hintergrund (nie im UI-Thread); im Spiel ohne teure GPU-Abfragen
+                SysStats.Light = _games.IsGameForeground;
+                if (Interlocked.Exchange(ref _statsBusy, 1) == 0)
+                {
+                    _ = Task.Run(() =>
+                    {
+                        try { SysStats.Sample(); }
+                        catch (Exception ex) { Log.Write("Systemanzeige: " + ex.Message); }
+                        finally { Interlocked.Exchange(ref _statsBusy, 0); }
+                        try { _bar.BeginInvoke(new Action(() => { foreach (var bar in Bars) bar.UpdateStats(); })); } catch { }
+                    });
+                }
             }
             foreach (var bar in Bars)
             {

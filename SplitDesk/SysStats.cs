@@ -30,11 +30,14 @@ internal static class SysStats
     public static Dictionary<string, (double raw, string unit)> HwSensors { get; private set; } = new();
 
     /// <summary>Regelmäßig aufrufen.</summary>
+    /// <summary>Im Spiel: teure GPU-Abfragen (Windows-Zähler, D3DKMT) auslassen – sie können Frame-Drops verursachen.</summary>
+    public static volatile bool Light;
+
     public static void Sample()
     {
         SampleCpu();
         SampleRam();
-        SampleGpu();
+        if (!Light) SampleGpu();
         SampleHwRegistry();
         if (CpuTemp == null || !HwRegistryFound) SampleHwInfo();
     }
