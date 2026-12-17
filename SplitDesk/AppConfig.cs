@@ -14,7 +14,7 @@ internal sealed class AppConfig
     /// <summary>"Both", "Left" oder "Right": auf welchen Hälften die eigene Taskleiste sitzt.</summary>
     public string TaskbarSide { get; set; } = "Both";
 
-    /// <summary>Eigene Reihenfolge der Taskleisten-Symbole (per Drag & Drop), Gruppenschlüssel.</summary>
+    /// <summary>Eigene Reihenfolge der Taskleisten-Symbole (per Drag &amp; Drop), Gruppenschlüssel.</summary>
     public List<string> TaskbarOrder { get; set; } = new();
 
     /// <summary>"Left" oder "Right": auf welcher Hälfte Spiele laufen.</summary>

@@ -681,7 +681,7 @@ internal sealed class SplitTaskbar : Form
             Txt.Draw(g, parts[1], _clockFont, white, r2, RightAligned);
         }
 
-        if (!_stats.IsEmpty) DrawStats(g, white);
+        if (!_stats.IsEmpty) DrawStats(g);
         if (!_self.IsEmpty)
         {
             DrawButton(g, _self, new Hit(Part.Self), false);
@@ -1104,8 +1104,6 @@ internal sealed class SplitTaskbar : Form
         MoveStartMenuSoon();
     }
 
-    public bool StartMenuOpen => _startMenu?.Visible == true;
-
     /// <summary>Eigenes Startmenü über dem Startknopf dieser Leiste öffnen/schließen.</summary>
     public void ToggleStart()
     {
@@ -1167,7 +1165,7 @@ internal sealed class SplitTaskbar : Form
         return w;
     }
 
-    private void DrawStats(Graphics g, Brush white)
+    private void DrawStats(Graphics g)
     {
         DrawButton(g, _stats, new Hit(Part.Stats), false);
         var rows = StatRows();

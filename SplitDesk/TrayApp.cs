@@ -80,7 +80,7 @@ internal sealed class TrayApp : ApplicationContext
                 foreach (var other in Bars) if (other != self) other.ReloadPinsNow();
             };
             bar.SettingsRequested += ShowSettings;
-            bar.SelfMenuRequested += pt => _tray.ContextMenuStrip?.Show(pt, ToolStripDropDownDirection.AboveLeft);
+            bar.SelfMenuRequested += pt => _tray?.ContextMenuStrip?.Show(pt, ToolStripDropDownDirection.AboveLeft);
             bar.UseWindowsTaskbarRequested += () =>
             {
                 _cfg.HideWindowsTaskbar = false;

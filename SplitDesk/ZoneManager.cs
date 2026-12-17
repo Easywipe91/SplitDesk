@@ -257,7 +257,6 @@ internal sealed class ZoneManager : IDisposable
     public bool IsHalfFullscreen(IntPtr h)
     {
         if (!_halfFull.TryGetValue(h, out var left)) return false;
-        var lay = _layout();
         return Win.Rect(h) == FullZone(h, left);
     }
 

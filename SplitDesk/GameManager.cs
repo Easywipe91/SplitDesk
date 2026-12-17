@@ -36,9 +36,6 @@ internal sealed class GameManager : IDisposable
     public event Action<uint>? GamePidChanged;
     private uint _gamePid;
 
-    /// <summary>Ein verwaltetes Spiel ist im Vordergrund (nicht nur ein Vollbild-Fenster).</summary>
-    public bool IsManagedGameForeground => _gamePid != 0;
-
     public GameManager(Func<Layout> layout, Func<AppConfig> cfg)
     {
         _layout = layout;
