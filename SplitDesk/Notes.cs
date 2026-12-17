@@ -89,20 +89,31 @@ internal static class Notes
         return list;
     }
 
-    /// <summary>Nur die Anzahl aktualisieren (läuft regelmäßig, ohne Bilder).</summary>
+    /// <summary>Nur die Anzahl aktualisieren (läuft regelmäßig, ohne Bilder, im Hintergrund).</summary>
     public static async Task RefreshCountAsync()
     {
-        if (_busy) return;
-        var l = Listener();
-        if (l == null) return;
+        if (_busy || _broken) return;
         _busy = true;
         try
         {
-            if (l.GetAccessStatus() != UserNotificationListenerAccessStatus.Allowed) return;
-            var all = await l.GetNotificationsAsync(NotificationKinds.Toast);
-            SetCount(all.Count);
+            // Abfrage im Hintergrund – Windows' Mitteilungsdienst antwortet nicht immer sofort
+            int n = await Task.Run(async () =>
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                try
+                {
+                    var l = Listener();
+                    if (l == null || l.GetAccessStatus() != UserNotificationListenerAccessStatus.Allowed) return -1;
+                    return (await l.GetNotificationsAsync(NotificationKinds.Toast)).Count;
+                }
+                catch { return -1; }
+                finally
+                {
+                    Perf.Record("Mitteilungen zählen (Hintergrund)", System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds, 500);
+                }
+            });
+            if (n >= 0) SetCount(n);
         }
-        catch { }
         finally { _busy = false; }
     }
 

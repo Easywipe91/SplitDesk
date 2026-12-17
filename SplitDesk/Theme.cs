@@ -3,7 +3,7 @@ using Microsoft.Win32;
 
 namespace SplitDesk;
 
-/// <summary>Dunkles Design für Einstellungen & Co. – folgt dem App-Modus von Windows (Einstellungen → Personalisierung → Farben).</summary>
+/// <summary>Dunkles Design für Einstellungen &amp; Co. – folgt dem App-Modus von Windows (Einstellungen → Personalisierung → Farben).</summary>
 internal static class Theme
 {
     public static readonly Color Bg = Color.FromArgb(32, 32, 32);

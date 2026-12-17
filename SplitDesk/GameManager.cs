@@ -32,6 +32,10 @@ internal sealed class GameManager : IDisposable
     public event Action<bool, IntPtr>? GameForegroundChanged;
     public event Action<IntPtr>? ForegroundChanged;
 
+    /// <summary>Prozess des Spiels im Vordergrund (0 = keins) – für den Spielmodus.</summary>
+    public event Action<uint>? GamePidChanged;
+    private uint _gamePid;
+
     public GameManager(Func<Layout> layout, Func<AppConfig> cfg)
     {
         _layout = layout;
@@ -43,17 +47,25 @@ internal sealed class GameManager : IDisposable
 
     private void OnForeground(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
     {
-        ForegroundChanged?.Invoke(h);
-        UpdateForeground();
+        Perf.Count("Vordergrund gewechselt");
+        Perf.Run("Vordergrundwechsel", () =>
+        {
+            ForegroundChanged?.Invoke(h);
+            UpdateForeground();
+        });
     }
 
     public bool IsGameWindow(IntPtr h)
     {
-        if (h == IntPtr.Zero || Native.GetAncestor(h, Native.GA_ROOT) != h) return false;
-        if (!_cfg().IsGame(Win.ExeName(h))) return false;
+        // Billige Prüfungen zuerst – das läuft für jedes Fenster-Ereignis von Windows
+        if (h == IntPtr.Zero) return false;
+        var cfg = _cfg();
+        if (cfg.Games.Count == 0) return false;
         if (!Native.IsWindowVisible(h)) return false;
+        if (Native.GetAncestor(h, Native.GA_ROOT) != h) return false;
         if (Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero) return false;
         if ((Win.ExStyle(h) & Native.WS_EX_TOOLWINDOW) != 0) return false;
+        if (!cfg.IsGame(Win.ExeName(h))) return false;
         var r = Win.Rect(h);
         return r.Width >= 320 && r.Height >= 240; // Splash-Screens/Launcher-Popups ignorieren
     }
@@ -73,6 +85,8 @@ internal sealed class GameManager : IDisposable
         }, IntPtr.Zero);
 
         foreach (var h in _lastFix.Keys.Where(k => !Native.IsWindow(k)).ToList()) _lastFix.Remove(h);
+        foreach (var h in _fixTimes.Keys.Where(k => !Native.IsWindow(k)).ToList()) _fixTimes.Remove(h);
+        foreach (var h in _backoffUntil.Keys.Where(k => !Native.IsWindow(k)).ToList()) _backoffUntil.Remove(h);
         _marked.RemoveWhere(h => !Native.IsWindow(h));
 
         UpdateForeground();
@@ -102,7 +116,17 @@ internal sealed class GameManager : IDisposable
                             | Native.WS_EX_STATICEDGE | Native.WS_EX_WINDOWEDGE);
         bool styleChanged = newStyle != style || newEx != ex;
 
-        if (Native.IsZoomed(h)) Native.ShowWindow(h, Native.SW_RESTORE);
+        if (_marked.Add(h)) MarkFullscreen(h);
+
+        // Wehrt sich das Spiel gegen die Hälfte (setzt sich immer wieder selbst zurück), nicht endlos
+        // nachkorrigieren – jedes Verschieben/Umrahmen kann im Spiel einen Ruckler auslösen.
+        if (_backoffUntil.TryGetValue(h, out var until) && DateTime.UtcNow < until) return;
+
+        bool zoomed = Native.IsZoomed(h);
+        var before = Win.Rect(h);
+        if (!styleChanged && !zoomed && before == zone) return; // alles passt – nichts anfassen
+
+        if (zoomed) Native.ShowWindow(h, Native.SW_RESTORE);
 
         if (styleChanged)
         {
@@ -110,15 +134,31 @@ internal sealed class GameManager : IDisposable
             Native.SetWindowLongPtr(h, Native.GWL_EXSTYLE, new IntPtr(newEx));
         }
 
-        if (styleChanged || Win.Rect(h) != zone)
+        if (styleChanged || zoomed || Win.Rect(h) != zone)
         {
-            Native.SetWindowPos(h, IntPtr.Zero, zone.X, zone.Y, zone.Width, zone.Height,
-                Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER
-                | Native.SWP_FRAMECHANGED | Native.SWP_ASYNCWINDOWPOS);
+            uint flags = Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_ASYNCWINDOWPOS;
+            if (styleChanged) flags |= Native.SWP_FRAMECHANGED; // Rahmen nur neu berechnen, wenn er sich geändert hat
+            Native.SetWindowPos(h, IntPtr.Zero, zone.X, zone.Y, zone.Width, zone.Height, flags);
             _lastFix[h] = DateTime.UtcNow;
+            NoteFix(h, before, zone, styleChanged, zoomed);
         }
+    }
 
-        if (_marked.Add(h)) MarkFullscreen(h);
+    private readonly Dictionary<IntPtr, List<DateTime>> _fixTimes = new();
+    private readonly Dictionary<IntPtr, DateTime> _backoffUntil = new();
+
+    /// <summary>Korrekturen mitzählen; zu viele in kurzer Zeit → Pause und im Log vermerken.</summary>
+    private void NoteFix(IntPtr h, Rectangle before, Rectangle zone, bool style, bool zoomed)
+    {
+        var now = DateTime.UtcNow;
+        if (!_fixTimes.TryGetValue(h, out var times)) _fixTimes[h] = times = new List<DateTime>();
+        times.RemoveAll(t => (now - t).TotalSeconds > 15);
+        times.Add(now);
+        if (times.Count < 5) return;
+        times.Clear();
+        _backoffUntil[h] = now.AddSeconds(30);
+        Log.Write($"Spiel {Win.ExeName(h)} setzt sich immer wieder zurück ({before} statt {zone}" +
+                  $"{(style ? ", Rahmen" : "")}{(zoomed ? ", maximiert" : "")}) – 30 s Pause, um Ruckler zu vermeiden");
     }
 
     /// <summary>Sagt der Windows-Taskleiste, dass dieses Fenster "Vollbild" ist.</summary>
@@ -141,6 +181,15 @@ internal sealed class GameManager : IDisposable
         var fg = Native.GetForegroundWindow();
         bool gameFg = IsGameWindow(fg);
         CurrentGameExe = gameFg ? Win.ExeName(fg) : null;
+
+        // Spielmodus: SplitDesk hält sich zurück, solange ein Spiel vorne ist
+        uint pid = gameFg ? Win.Pid(fg) : 0;
+        if (pid != _gamePid)
+        {
+            _gamePid = pid;
+            Perf.InGame = pid != 0;
+            GamePidChanged?.Invoke(pid);
+        }
 
         bool cover = gameFg || (fg != IntPtr.Zero && (CoverCheck?.Invoke(fg) ?? false));
         if (cover != _gameForeground || (cover && fg != _coverHwnd))

@@ -341,6 +341,36 @@ internal static class Pins
 
     public const string AppsFolderPrefix = @"shell:AppsFolder\";
 
+    /// <summary>
+    /// Kurzer „Fingerabdruck“ aller Pins (Dateien, Reihenfolge, eigene Pins). Ändert er sich nicht,
+    /// muss nichts neu geladen werden – das Auflösen der Verknüpfungen ist vergleichsweise teuer.
+    /// </summary>
+    public static string Signature(AppConfig cfg)
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            if (Directory.Exists(WindowsPinFolder))
+                foreach (var f in Directory.GetFiles(WindowsPinFolder, "*.lnk").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                    sb.Append(f).Append('|').Append(File.GetLastWriteTimeUtc(f).Ticks).Append(';');
+        }
+        catch { sb.Append("err;"); }
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
+            if (k?.GetValue("Favorites") is byte[] blob)
+            {
+                long sum = 0;
+                for (int i = 0; i < blob.Length; i++) sum = sum * 31 + blob[i];
+                sb.Append("fav:").Append(blob.Length).Append(':').Append(sum).Append(';');
+            }
+        }
+        catch { }
+        foreach (var e in cfg.ExtraPins) sb.Append("x:").Append(e.Path).Append('|').Append(e.Name).Append(';');
+        foreach (var hdn in cfg.HiddenPins) sb.Append("h:").Append(hdn).Append(';');
+        return sb.ToString();
+    }
+
     public static List<PinInfo> Load(AppConfig cfg)
     {
         var list = new List<PinInfo>();

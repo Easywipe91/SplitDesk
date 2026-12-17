@@ -7,7 +7,10 @@ namespace SplitDesk;
 /// <summary>Hilfsfunktionen rund um Fenster und Prozesse.</summary>
 internal static class Win
 {
-    private static readonly Dictionary<IntPtr, string> ExeCache = new();
+    // Wird auch vom Tastatur-Hook-Thread gelesen → threadsicher
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<IntPtr, string> ExeCache = new();
+    // Prozesse, deren Name nicht lesbar war (geschützte Systemprozesse): eine Weile nicht erneut versuchen
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, long> UnreadablePid = new();
     private static readonly uint OwnPid = (uint)Environment.ProcessId;
 
     public static string Title(IntPtr h)
@@ -92,11 +95,15 @@ internal static class Win
         }
     }
 
-    /// <summary>Exe-Name in Kleinbuchstaben, z. B. "eldenring.exe".</summary>
+    /// <summary>Exe-Name in Kleinbuchstaben, z. B. "eldenring.exe" ("" wenn nicht lesbar).</summary>
     public static string ExeName(IntPtr h)
     {
         if (ExeCache.TryGetValue(h, out var cached)) return cached;
         uint pid = Pid(h);
+        if (pid == 0) return "";
+        long now = Environment.TickCount64;
+        if (UnreadablePid.TryGetValue(pid, out var until) && now < until) return "";
+
         string exe = "";
         var path = ProcessPath(pid);
         if (path != null)
@@ -105,17 +112,22 @@ internal static class Win
         }
         else
         {
-            try { exe = Process.GetProcessById((int)pid).ProcessName + ".exe"; } catch { /* Prozess weg */ }
+            // Teurer Weg (geht alle Prozesse durch) – nur einmal pro Prozess, danach 30 s Pause
+            try { using var p = Process.GetProcessById((int)pid); exe = p.ProcessName + ".exe"; } catch { /* Prozess weg */ }
         }
         exe = exe.ToLowerInvariant();
         if (exe.Length > 0) ExeCache[h] = exe;
+        else UnreadablePid[pid] = now + 30_000;
         return exe;
     }
 
     public static void PruneCache()
     {
-        foreach (var h in ExeCache.Keys.Where(k => !Native.IsWindow(k)).ToList())
-            ExeCache.Remove(h);
+        foreach (var h in ExeCache.Keys)
+            if (!Native.IsWindow(h)) ExeCache.TryRemove(h, out _);
+        long now = Environment.TickCount64;
+        foreach (var (pid, until) in UnreadablePid)
+            if (now >= until) UnreadablePid.TryRemove(pid, out _);
     }
 
     private static readonly HashSet<string> ShellClasses = new()
