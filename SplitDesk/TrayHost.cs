@@ -96,6 +96,7 @@ internal sealed class TrayHost : IDisposable
         _subscribed.Clear();
         foreach (var img in _images.Values) img?.Dispose();
         _images.Clear();
+        _changedTimer?.Stop();
         Changed?.Invoke();
     }
 
@@ -121,11 +122,32 @@ internal sealed class TrayHost : IDisposable
 
     private void OnIconChanged(object? sender, PropertyChangedEventArgs e)
     {
+        // Tooltip-Text und unsere eigene Positionsangabe ändern nichts an der Leiste
+        if (e.PropertyName is nameof(MsNotifyIcon.Title) or nameof(MsNotifyIcon.Placement)) return;
         if (sender is MsNotifyIcon icon && e.PropertyName == nameof(MsNotifyIcon.Icon))
         {
             if (_images.Remove(icon, out var img)) img?.Dispose();
         }
-        Changed?.Invoke();
+        RaiseChangedSoon();
+    }
+
+    // Manche Programme (z. B. Sensor-Anzeigen, animierte Symbole) ändern ihr Symbol mehrmals pro Sekunde –
+    // die Leisten dann gebündelt höchstens ~6× pro Sekunde neu zeichnen statt bei jeder Einzelmeldung.
+    private System.Windows.Forms.Timer? _changedTimer;
+
+    private void RaiseChangedSoon()
+    {
+        Perf.Count("Tray-Symbol geändert");
+        if (_changedTimer == null)
+        {
+            _changedTimer = new System.Windows.Forms.Timer { Interval = 150 };
+            _changedTimer.Tick += (_, _) =>
+            {
+                _changedTimer!.Stop();
+                Perf.Run("Tray-Symbole zeichnen", () => Changed?.Invoke());
+            };
+        }
+        if (!_changedTimer.Enabled) _changedTimer.Start();
     }
 
     private IEnumerable<MsNotifyIcon> Visible =>
@@ -209,16 +231,19 @@ internal sealed class TrayHost : IDisposable
         {
             if (icon.Icon is System.Windows.Media.Imaging.BitmapSource src)
             {
-                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(src));
-                using var ms = new MemoryStream();
-                enc.Save(ms);
-                ms.Position = 0;
-                using var tmp = new Bitmap(ms);
-                bmp = new Bitmap(tmp);
+                // Pixel direkt kopieren (statt über eine PNG-Datei im Speicher) – deutlich schneller
+                var conv = new System.Windows.Media.Imaging.FormatConvertedBitmap(src, System.Windows.Media.PixelFormats.Pbgra32, null, 0);
+                int w = conv.PixelWidth, h = conv.PixelHeight;
+                if (w > 0 && h > 0 && w <= 512 && h <= 512)
+                {
+                    bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.WriteOnly, bmp.PixelFormat);
+                    try { conv.CopyPixels(System.Windows.Int32Rect.Empty, data.Scan0, data.Stride * h, data.Stride); }
+                    finally { bmp.UnlockBits(data); }
+                }
             }
         }
-        catch { bmp = null; }
+        catch { bmp?.Dispose(); bmp = null; }
         _images[icon] = bmp;
         return bmp;
     }

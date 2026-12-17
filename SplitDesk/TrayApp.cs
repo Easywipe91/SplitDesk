@@ -8,8 +8,8 @@ internal sealed class TrayApp : ApplicationContext
 {
     private enum Hk { DockLeft = 1, DockRight, Toggle, Restore, ToggleGame, ToggleClip }
 
-    private AppConfig _cfg;
-    private Layout _layout;
+    private volatile AppConfig _cfg;   // volatile: wird auch vom Tastatur-Thread gelesen
+    private volatile Layout _layout;
     private readonly SplitTaskbar _bar;   // linke Leiste (trägt auch die Hotkeys)
     private readonly SplitTaskbar _bar2;  // rechte Leiste
     private SplitTaskbar[] Bars => new[] { _bar, _bar2 };
@@ -51,9 +51,11 @@ internal sealed class TrayApp : ApplicationContext
         _ = _bar.Handle; // Fenster erzeugen (für DPI und Hotkeys)
         _ = _bar2.Handle;
         _layout = ComputeLayout();
+        Perf.StartWatch(_bar); // Hänger der Oberfläche erkennen und ins Log schreiben
 
         _games = new GameManager(() => _layout, () => _cfg);
         _zones = new ZoneManager(() => _layout, () => _cfg, _games);
+        _games.GamePidChanged += pid => _zones.SetGameMode(pid); // Spielmodus: Fenster-Ereignisse drosseln
 
         // Spiel im Vordergrund: nur die Leiste auf der Spielhälfte geht hinter das Spiel
         // Spiel/Vollbild im Vordergrund: nur die Leiste auf dessen Hälfte geht dahinter
@@ -105,7 +107,8 @@ internal sealed class TrayApp : ApplicationContext
         _zones.DockExistingMaximized();
         _zones.ApplyRules(); // Programme mit fester Hälfte (auch nach einem Neustart)
 
-        // Win+Pfeiltasten: nur abfangen, wenn ein passendes Fenster vorne ist
+        // Win+Pfeiltasten: nur abfangen, wenn ein passendes Fenster vorne ist.
+        // Läuft im Tastatur-Thread (nur lesende, threadsichere Prüfungen) – die Arbeit macht der UI-Thread.
         _keys = new KeyboardHook
         {
             WinArrow = (key, shift) =>
@@ -115,12 +118,16 @@ internal sealed class TrayApp : ApplicationContext
                     Log.Write("Win+Pfeil an Windows weitergegeben: " + _zones.DescribeForeground());
                     return false;
                 }
-                _bar.BeginInvoke(new Action(() =>
+                try
                 {
-                    // "Maskentaste", damit Windows beim Loslassen von Win nicht das Startmenü öffnet
-                    Win.Tap(0xE8);
-                    _zones.HandleWinArrow(key, shift);
-                }));
+                    _bar.BeginInvoke(new Action(() =>
+                    {
+                        // "Maskentaste", damit Windows beim Loslassen von Win nicht das Startmenü öffnet
+                        Win.Tap(0xE8);
+                        _zones.HandleWinArrow(key, shift);
+                    }));
+                }
+                catch { return false; }
                 return true;
             },
         };
@@ -154,19 +161,27 @@ internal sealed class TrayApp : ApplicationContext
         };
         foreach (var bar in Bars) bar.UpdateVolume();
 
-        // Win-Taste allein → eigenes Startmenü auf der Hälfte mit der Maus
+        // Win-Taste allein → eigenes Startmenü auf der Hälfte mit der Maus.
+        // Läuft im Tastatur-Thread: nur unveränderliche Daten lesen, die Arbeit macht der UI-Thread.
         _keys!.WinAlone = () =>
         {
-            if (!_cfg.HideWindowsTaskbar || !_cfg.OwnStartMenu) return false;
-            var visible = Bars.Where(b => b.Visible).ToList();
-            if (visible.Count == 0) return false;
-            var cur = Cursor.Position;
-            var bar = visible.FirstOrDefault(b => cur.X >= b.Left && cur.X < b.Right) ?? visible[0];
-            _bar.BeginInvoke(new Action(() =>
+            var cfg = _cfg;
+            var lay = _layout;
+            if (!cfg.HideWindowsTaskbar || !cfg.OwnStartMenu) return false;
+            bool hasLeft = !lay.TaskbarLeft.IsEmpty, hasRight = !lay.TaskbarRight.IsEmpty;
+            if (!hasLeft && !hasRight) return false;
+            Native.GetCursorPos(out var p);
+            bool left = hasLeft && (!hasRight || p.X < lay.TaskbarRight.Left);
+            try
             {
-                foreach (var other in visible) if (other != bar) other.CloseStart();
-                bar.ToggleStart();
-            }));
+                _bar.BeginInvoke(new Action(() =>
+                {
+                    var bar = left ? _bar : _bar2;
+                    foreach (var other in Bars) if (other != bar) other.CloseStart();
+                    if (bar.Visible) bar.ToggleStart();
+                }));
+            }
+            catch { return false; }
             return true;
         };
 
@@ -179,7 +194,7 @@ internal sealed class TrayApp : ApplicationContext
 
         Notes.CountChanged += () =>
         {
-            foreach (var bar in Bars) bar.NotesChanged();
+            try { _bar.BeginInvoke(new Action(() => { foreach (var bar in Bars) bar.NotesChanged(); })); } catch { }
         };
 
         if (showSettings) ShowSettings();
@@ -437,28 +452,37 @@ internal sealed class TrayApp : ApplicationContext
         return Layout.Compute(_cfg, px);
     }
 
-    private void OnTick()
+    private void OnTick() => Perf.Run("Takt", TickCore);
+
+    private void TickCore()
     {
         try
         {
             _tickCount++;
-            _hider.Enforce();
-            if (!_cfg.HideWindowsTaskbar && _tickCount % 4 == 0) CheckWorkArea();
-            _games.Tick();
-            if (_cfg.HideWindowsTaskbar && _tickCount % 3 == 0) _ = Notes.RefreshCountAsync();
-            if (_cfg.HideWindowsTaskbar && _tickCount % 30 == 0)
-                foreach (var bar in Bars) bar.CheckDrives();
-            if (_cfg.HideWindowsTaskbar && _cfg.ShowSysStats && _tickCount % 4 == 0)
+            Perf.Run("Windows-Taskleiste ausblenden", _hider.Enforce);
+            if (!_cfg.HideWindowsTaskbar && _tickCount % 4 == 0) Perf.Run("Arbeitsbereich prüfen", CheckWorkArea);
+            Perf.Run("Spiele prüfen", _games.Tick);
+
+            // Spielmodus: Spiel (oder Vollbild) vorne → alles, was nur der Anzeige dient, deutlich seltener
+            bool game = _games.IsGameForeground;
+            int slow = game ? 4 : 1;
+
+            if (_cfg.HideWindowsTaskbar && _tickCount % (3 * slow) == 0) _ = Notes.RefreshCountAsync();
+            if (_cfg.HideWindowsTaskbar && _tickCount % (30 * slow) == 0)
+                Perf.Run("Netzlaufwerke", () => { foreach (var bar in Bars) bar.CheckDrives(); });
+            if (_cfg.HideWindowsTaskbar && _cfg.ShowSysStats && _tickCount % (4 * slow) == 0)
             {
-                // etwa alle 3 Sekunden, im Hintergrund (nie im UI-Thread); im Spiel ohne teure GPU-Abfragen
-                SysStats.Light = _games.IsGameForeground;
+                // etwa alle 3 Sekunden (im Spiel alle 12), im Hintergrund; im Spiel ohne teure GPU-Abfragen
+                SysStats.Light = game;
                 if (Interlocked.Exchange(ref _statsBusy, 1) == 0)
                 {
                     _ = Task.Run(() =>
                     {
+                        long t0 = Stopwatch.GetTimestamp();
                         try { SysStats.Sample(); }
                         catch (Exception ex) { Log.Write("Systemanzeige: " + ex.Message); }
                         finally { Interlocked.Exchange(ref _statsBusy, 0); }
+                        Perf.Record("Systemanzeige messen (Hintergrund)", Stopwatch.GetElapsedTime(t0).TotalMilliseconds, 250);
                         try { _bar.BeginInvoke(new Action(() => { foreach (var bar in Bars) bar.UpdateStats(); })); } catch { }
                     });
                 }
@@ -466,18 +490,21 @@ internal sealed class TrayApp : ApplicationContext
             foreach (var bar in Bars)
             {
                 if (!bar.Visible) continue;
-                // Fenster-Änderungen meldet Windows sofort (Shell-Hook) – hier nur alle ~3 s als Absicherung
-                if (_tickCount % 4 == 0) bar.RefreshWindows();
+                // Fenster-Änderungen meldet Windows sofort (Shell-Hook) – hier nur als Absicherung
+                if (_tickCount % (4 * slow) == 0) bar.RefreshWindows();
                 bar.UpdateClock();
             }
-            _zones.Prune();
-            SnapshotIfStable();
-            Win.PruneCache();
+            if (_tickCount % 4 == 0)
+            {
+                _zones.Prune();
+                Win.PruneCache();
+            }
+            if (!game) SnapshotIfStable(); // im Spiel bewegt sich nichts – Standby-Fall erzwingt ihn ohnehin
             UpdateStatus();
         }
         catch (Exception ex)
         {
-            Debug.WriteLine(ex);
+            Log.WriteLimited("tick", "Takt: " + ex);
         }
     }
 

@@ -15,7 +15,8 @@ internal sealed class ZoneManager : IDisposable
     private readonly Native.WinEventDelegate _locDelegate;
     private readonly Native.WinEventDelegate _moveDelegate;
     private readonly Native.WinEventDelegate _showDelegate;
-    private readonly IntPtr _hook;
+    private IntPtr _hook;      // Fensterbewegungen aller Programme (im Spielmodus aus)
+    private IntPtr _gameHook;  // im Spielmodus: nur Bewegungen des Spiels
     private readonly IntPtr _moveHook;
     private readonly IntPtr _showHook;
 
@@ -58,8 +59,7 @@ internal sealed class ZoneManager : IDisposable
         _cfg = cfg;
         _games = games;
         _locDelegate = OnLocationChange;
-        _hook = Native.SetWinEventHook(Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_LOCATIONCHANGE,
-            IntPtr.Zero, _locDelegate, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+        _hook = HookLocation(0);
         _moveDelegate = OnMoveSize;
         _moveHook = Native.SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND,
             IntPtr.Zero, _moveDelegate, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
@@ -69,10 +69,50 @@ internal sealed class ZoneManager : IDisposable
         _dragTimer.Tick += (_, _) => OnDragTick();
     }
 
+    private IntPtr HookLocation(uint pid) =>
+        Native.SetWinEventHook(Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero, _locDelegate, pid, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+
+    /// <summary>
+    /// Spielmodus: Windows meldet „Position geändert“ für jede Mausbewegung und jedes Fenster im System –
+    /// hunderte bis tausende Male pro Sekunde. Solange ein Spiel vorne ist, hören wir nur noch auf das Spiel
+    /// selbst und holen danach nach, was in der Zwischenzeit passiert ist.
+    /// </summary>
+    public void SetGameMode(uint gamePid)
+    {
+        if (_gameHook != IntPtr.Zero) { Native.UnhookWinEvent(_gameHook); _gameHook = IntPtr.Zero; }
+        if (gamePid != 0)
+        {
+            if (_hook != IntPtr.Zero) { Native.UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
+            _gameHook = HookLocation(gamePid);
+        }
+        else if (_hook == IntPtr.Zero)
+        {
+            _hook = HookLocation(0);
+            CatchUp();
+        }
+    }
+
+    /// <summary>Nach dem Spielmodus: maximierte bzw. Vollbild-Fenster prüfen, deren Meldung wir verpasst haben.</summary>
+    private void CatchUp()
+    {
+        try
+        {
+            foreach (var h in Win.AppWindows().ToList())
+                if (Native.IsWindow(h)) CheckWindow(h);
+        }
+        catch (Exception ex) { Log.Write("Spielmodus – Nachholen: " + ex.Message); }
+    }
+
     private void OnLocationChange(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
     {
+        Perf.Count("Position geändert (Windows)");
         if (idObject != Native.OBJID_WINDOW || idChild != 0 || h == IntPtr.Zero) return;
+        Perf.Run("Fensterbewegung", () => CheckWindow(h));
+    }
 
+    private void CheckWindow(IntPtr h)
+    {
         if (_games.IsGameWindow(h))
         {
             _games.OnGameMoved(h);
@@ -834,6 +874,7 @@ internal sealed class ZoneManager : IDisposable
     public void Dispose()
     {
         if (_hook != IntPtr.Zero) Native.UnhookWinEvent(_hook);
+        if (_gameHook != IntPtr.Zero) Native.UnhookWinEvent(_gameHook);
         if (_moveHook != IntPtr.Zero) Native.UnhookWinEvent(_moveHook);
         if (_showHook != IntPtr.Zero) Native.UnhookWinEvent(_showHook);
         _dragTimer.Stop();

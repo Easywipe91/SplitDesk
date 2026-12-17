@@ -14,6 +14,7 @@ internal static class Diagnostics
         var zip = Path.Combine(desktop, $"SplitDesk-Fehlerbericht-{DateTime.Now:yyyy-MM-dd_HHmm}.zip");
         if (File.Exists(zip)) File.Delete(zip);
 
+        Log.Flush(); // ausstehende Log-Zeilen mitnehmen
         using var archive = ZipFile.Open(zip, ZipArchiveMode.Create);
         AddFile(archive, Path.Combine(AppConfig.Dir, "log.txt"), "log.txt");
         AddFile(archive, AppConfig.FilePath, "config.json");
@@ -22,6 +23,11 @@ internal static class Diagnostics
         var info = archive.CreateEntry("systeminfo.txt");
         using (var w = new StreamWriter(info.Open(), Encoding.UTF8))
             w.Write(SystemInfo(layout));
+
+        // Eingebaute Hänger-Messung: was wie lange gedauert hat, wie oft die Oberfläche hing
+        var perf = archive.CreateEntry("leistung.txt");
+        using (var w = new StreamWriter(perf.Open(), Encoding.UTF8))
+            w.Write(Perf.Summary());
         return zip;
     }
 

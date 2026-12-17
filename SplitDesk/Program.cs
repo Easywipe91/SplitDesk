@@ -34,6 +34,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // Log schreibt im Hintergrund – beim Beenden alles Ausstehende noch auf die Platte bringen
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Log.Flush();
+
         // Absturzwächter (zweiter, unsichtbarer Prozess)
         int wi = Array.FindIndex(args, a => a.Equals("--watchdog", StringComparison.OrdinalIgnoreCase));
         if (wi >= 0)
@@ -120,6 +123,7 @@ internal static class Program
             Guardian.CrashHappened = true;
             Log.Write("Absturz: " + e.ExceptionObject);
             app?.Cleanup();
+            Log.Flush();
         };
 
         try

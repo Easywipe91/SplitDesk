@@ -73,7 +73,7 @@ internal sealed class SplitTaskbar : Form
     // Blinken (Programm will Aufmerksamkeit), Drag & Drop, Tooltip
     private readonly HashSet<IntPtr> _flashing = new();
     private uint _shellHookMsg;
-    private bool _refreshQueued;
+    private readonly System.Windows.Forms.Timer _refreshTimer = new() { Interval = 120 };
     private Group? _dragGroup;
     private Point _dragStart;
     private bool _dragging;
@@ -114,6 +114,7 @@ internal sealed class SplitTaskbar : Form
                  | ControlStyles.ResizeRedraw, true);
 
         _popupTimer.Tick += (_, _) => OnPopupTimer();
+        _refreshTimer.Tick += (_, _) => RefreshWindows(); // stoppt sich dort selbst
         _tray.Changed += () =>
         {
             if (!Visible) return;
@@ -260,22 +261,50 @@ internal sealed class SplitTaskbar : Form
         return info;
     }
 
+    private string _pinsSignature = "";
+
     private void ReloadPins()
     {
+        _pinsSignature = Pins.Signature(_cfg());
         _pins = Pins.Load(_cfg());
         _pinsLoaded = DateTime.UtcNow;
+    }
+
+    /// <summary>Pins nur neu laden, wenn sich an Dateien, Reihenfolge oder eigenen Pins etwas geändert hat.</summary>
+    private void ReloadPinsIfChanged()
+    {
+        _pinsLoaded = DateTime.UtcNow;
+        if (Pins.Signature(_cfg()) != _pinsSignature) ReloadPins();
     }
 
     public void RefreshWindows()
     {
         if (_dragging) return;
-        try { RefreshWindowsCore(); }
-        catch (Exception ex) { Log.Write("RefreshWindows: " + ex); }
+        _refreshTimer.Stop();
+        try { Perf.Run("Taskleiste aktualisieren", RefreshWindowsCore); }
+        catch (Exception ex) { Log.WriteLimited("refresh", "RefreshWindows: " + ex); }
+    }
+
+    /// <summary>Fingerabdruck dessen, was die Leiste zeigt – unverändert → nicht neu zeichnen.</summary>
+    private string _shownSignature = "";
+
+    private string ShownSignature()
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var g in _groups)
+        {
+            sb.Append(g.Key).Append(g.Pin != null ? "+p" : "")
+              .Append("+i").Append(g.Icon == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(g.Icon)).Append(':');
+            foreach (var h in g.Windows) sb.Append(h.ToInt64()).Append(',');
+            sb.Append(';');
+        }
+        sb.Append(_wifi);
+        return sb.ToString();
     }
 
     private void RefreshWindowsCore()
     {
-        if ((DateTime.UtcNow - _pinsLoaded).TotalSeconds > 20) ReloadPins();
+        if ((DateTime.UtcNow - _pinsLoaded).TotalSeconds > 20) ReloadPinsIfChanged();
 
         var wins = Win.AppWindows(); // gemeinsam mit der anderen Leiste, kurz zwischengespeichert
 
@@ -360,19 +389,32 @@ internal sealed class SplitTaskbar : Form
         _flashing.RemoveWhere(h => !Native.IsWindow(h));
         _recent.RemoveAll(h => !Native.IsWindow(h));
 
-        if ((DateTime.UtcNow - _netChecked).TotalSeconds > 5)
+        // WLAN oder Kabel? Die Abfrage kann dauern – im Hintergrund, Ergebnis kommt beim nächsten Mal an
+        if ((DateTime.UtcNow - _netChecked).TotalSeconds > 10)
         {
             _netChecked = DateTime.UtcNow;
-            try
+            _ = Task.Run(() =>
             {
-                _wifi = NetworkInterface.GetAllNetworkInterfaces().Any(n =>
-                    n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211);
-            }
-            catch { _wifi = false; }
+                bool wifi;
+                try
+                {
+                    wifi = NetworkInterface.GetAllNetworkInterfaces().Any(n =>
+                        n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211);
+                }
+                catch { wifi = false; }
+                if (wifi == _wifi) return;
+                try { BeginInvoke(new Action(() => { _wifi = wifi; Invalidate(); })); } catch { }
+            });
         }
 
-        Relayout();
-        Invalidate();
+        // Nur neu anordnen und zeichnen, wenn sich etwas Sichtbares geändert hat
+        var sig = ShownSignature();
+        if (sig != _shownSignature)
+        {
+            _shownSignature = sig;
+            Relayout();
+            Invalidate();
+        }
 
         if (_thumbs.Visible && _thumbs.Group is Group tg)
         {
@@ -513,7 +555,9 @@ internal sealed class SplitTaskbar : Form
 
     protected override void OnPaintBackground(PaintEventArgs e) { }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void OnPaint(PaintEventArgs e) => Perf.Run("Taskleiste zeichnen", () => PaintCore(e));
+
+    private void PaintCore(PaintEventArgs e)
     {
         var size = ClientSize;
         if (size.Width <= 0 || size.Height <= 0) return;
@@ -1440,17 +1484,10 @@ internal sealed class SplitTaskbar : Form
             case HSHELL_WINDOWCREATED:
             case HSHELL_WINDOWDESTROYED:
             case HSHELL_REDRAW:
-                // sofort aktualisieren statt auf den Timer zu warten (gebündelt)
+                // gleich aktualisieren statt auf den Takt zu warten – kurz gebündelt, denn manche Programme
+                // ändern ihren Titel mehrmals pro Sekunde (jede Änderung meldet Windows einzeln)
                 Win.InvalidateAppWindows();
-                if (!_refreshQueued && IsHandleCreated && Visible)
-                {
-                    _refreshQueued = true;
-                    BeginInvoke(new Action(() =>
-                    {
-                        _refreshQueued = false;
-                        RefreshWindows();
-                    }));
-                }
+                if (IsHandleCreated && Visible && !_refreshTimer.Enabled) _refreshTimer.Start();
                 break;
         }
     }

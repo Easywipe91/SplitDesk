@@ -97,9 +97,24 @@ internal sealed class TaskbarHider
         foreach (var w in TrayWindows())
             if (Native.IsWindowVisible(w)) Native.ShowWindow(w, Native.SW_HIDE);
 
-        if (GetWorkArea().ToRectangle() != _monitor)
+        var work = GetWorkArea().ToRectangle();
+        if (work != _monitor)
+        {
+            // Setzen schickt eine Meldung an ALLE Fenster (auch an ein laufendes Spiel). Setzt Windows den
+            // Bereich ständig zurück, nicht im Sekundentakt dagegen ankämpfen.
+            var now = DateTime.UtcNow;
+            _workFixes.RemoveAll(t => (now - t).TotalSeconds > 60);
+            if (_workFixes.Count >= 4)
+            {
+                Log.WriteLimited("workarea", $"Windows setzt den Arbeitsbereich ständig zurück ({work}) – korrigiere seltener");
+                if ((now - _workFixes[^1]).TotalSeconds < 15) return;
+            }
+            _workFixes.Add(now);
             SetWorkArea(Native.RECT.From(_monitor));
+        }
     }
+
+    private readonly List<DateTime> _workFixes = new();
 
     /// <summary>Windows-Taskleiste kurz zeigen (für Tray-Symbole).</summary>
     public void SetTemporarilyShown(bool show)

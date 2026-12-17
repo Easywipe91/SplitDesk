@@ -3,8 +3,10 @@ using System.Runtime.InteropServices;
 namespace SplitDesk;
 
 /// <summary>
-/// Systemweiter Tastatur-Hook für Win+Pfeiltasten. Läuft auf dem UI-Thread (braucht dessen
-/// Nachrichtenschleife) und muss schnell zurückkehren – die eigentliche Arbeit wird nachgereicht.
+/// Systemweiter Tastatur-Hook für Win+Pfeiltasten und die Win-Taste. Läuft in einem eigenen Thread
+/// mit eigener Nachrichtenschleife: Windows hält jeden Tastendruck an, bis der Hook geantwortet hat –
+/// so verzögert eine beschäftigte Oberfläche nie die Tastatur (auch nicht im Spiel).
+/// Die Rückrufe laufen deshalb NICHT auf dem UI-Thread und müssen schnell und threadsicher sein.
 /// </summary>
 internal sealed class KeyboardHook : IDisposable
 {
@@ -22,6 +24,22 @@ internal sealed class KeyboardHook : IDisposable
     [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int nCode, IntPtr wParam, IntPtr lParam);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll")] private static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam, lParam;
+        public uint time;
+        public int x, y;
+        public uint lPrivate;
+    }
+
+    private const uint WM_QUIT = 0x0012;
 
     private const int WH_KEYBOARD_LL = 13;
     private const int WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104, WM_KEYUP = 0x0101, WM_SYSKEYUP = 0x0105;
@@ -29,6 +47,8 @@ internal sealed class KeyboardHook : IDisposable
 
     private readonly LowLevelProc _proc; // Referenz halten, sonst räumt der GC den Callback weg
     private IntPtr _hook;
+    private readonly Thread _thread;
+    private uint _threadId;
 
     /// <summary>
     /// Win+Pfeil (bzw. Win+Shift+Pfeil) gedrückt: (Taste, Shift). true = erledigt,
@@ -44,13 +64,40 @@ internal sealed class KeyboardHook : IDisposable
     public KeyboardHook()
     {
         _proc = Proc;
-        _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
-        if (_hook == IntPtr.Zero) Log.Write($"Tastatur-Hook fehlgeschlagen (Fehler {Marshal.GetLastWin32Error()})");
+        var ready = new ManualResetEventSlim(false); // nicht entsorgen: der Thread setzt es evtl. erst nach dem Timeout
+        _thread = new Thread(() =>
+        {
+            _threadId = GetCurrentThreadId();
+            _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
+            if (_hook == IntPtr.Zero) Log.Write($"Tastatur-Hook fehlgeschlagen (Fehler {Marshal.GetLastWin32Error()})");
+            ready.Set();
+            // Nachrichtenschleife – ohne sie ruft Windows den Hook nie auf
+            while (GetMessage(out _, IntPtr.Zero, 0, 0) > 0) { }
+            if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
+            _hook = IntPtr.Zero;
+        })
+        {
+            IsBackground = true,
+            Name = "SplitDesk-Tastatur",
+            Priority = ThreadPriority.AboveNormal, // Tastendrücke nie warten lassen
+        };
+        _thread.Start();
+        ready.Wait(2000);
+    }
+
+    private IntPtr Proc(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { return Handle(nCode, wParam, lParam); }
+        finally
+        {
+            Perf.Record("Tastatur-Hook", System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds, 5);
+        }
     }
 
     private static bool Down(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
 
-    private IntPtr Proc(int nCode, IntPtr wParam, IntPtr lParam)
+    private IntPtr Handle(int nCode, IntPtr wParam, IntPtr lParam)
     {
         try
         {
@@ -110,8 +157,8 @@ internal sealed class KeyboardHook : IDisposable
 
     public void Dispose()
     {
-        if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
-        _hook = IntPtr.Zero;
+        if (_threadId != 0) PostThreadMessage(_threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+        _thread.Join(1000);
     }
 }
 
