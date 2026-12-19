@@ -295,6 +295,27 @@ internal static class WinShell
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
     }
 
+    /// <summary>App-ID, die in einer Verknüpfung hinterlegt ist (z. B. „com.squirrel.Discord.Discord“).</summary>
+    public static string? LnkAumid(string lnk)
+    {
+        object? obj = null;
+        try
+        {
+            obj = new CShellLink();
+            ((IPersistFile)obj).Load(lnk, 0);
+            if (obj is not IPropertyStore store) return null;
+            var key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+            if (store.GetValue(ref key, out var pv) != 0) return null;
+            try { return pv.vt == 31 /* VT_LPWSTR */ ? Marshal.PtrToStringUni(pv.ptr) : null; }
+            finally { PropVariantClear(ref pv); }
+        }
+        catch { return null; }
+        finally
+        {
+            if (obj != null) Marshal.ReleaseComObject(obj);
+        }
+    }
+
     public static (string? target, string args) ResolveLnk(string lnk)
     {
         object? obj = null;
@@ -331,6 +352,12 @@ internal sealed class PinInfo
     public string? Target;
     public string Name = "";
     public bool FromWindows;
+
+    // Hinweise, um laufende Fenster dem Pin zuzuordnen, wenn der Pfad nicht exakt passt
+    // (z. B. Discord: Pin startet Update.exe, das Fenster gehört zu app-1.0.x\Discord.exe)
+    public string? MatchAumid;     // App-ID aus der Verknüpfung (Kleinbuchstaben)
+    public string? MatchExe;       // Exe-Name, z. B. "discord.exe"
+    public string? MatchDir;       // Ordner, in dem die Exe liegen muss (inkl. Unterordner)
 }
 
 internal static class Pins
@@ -387,8 +414,12 @@ internal static class Pins
                     string key = !string.IsNullOrEmpty(target) && string.IsNullOrWhiteSpace(args)
                         ? target.ToLowerInvariant()
                         : "lnk:" + lnk.ToLowerInvariant();
+                    var (mExe, mDir) = MatchHints(target, args);
                     list.Add(new PinInfo
                     {
+                        MatchAumid = WinShell.LnkAumid(lnk)?.ToLowerInvariant(),
+                        MatchExe = mExe,
+                        MatchDir = mDir,
                         Id = lnk,
                         Key = key,
                         Launch = lnk,
@@ -422,10 +453,31 @@ internal static class Pins
                 IconSource = e.Path,
                 Name = string.IsNullOrWhiteSpace(e.Name) ? Path.GetFileNameWithoutExtension(e.Path) : e.Name,
                 FromWindows = false,
+                MatchAumid = app ? e.Path[AppsFolderPrefix.Length..].ToLowerInvariant() : null,
+                MatchExe = app ? null : MatchHints(e.Path, "").exe,
+                MatchDir = app ? null : MatchHints(e.Path, "").dir,
             });
         }
         if (repaired) cfg.Save();
         return list;
+    }
+
+    /// <summary>
+    /// Woran man die Fenster eines Pins erkennt: Exe-Name und Ordner. Startprogramme wie Discords
+    /// „Update.exe --processStart Discord.exe“ werden aufgelöst. Andere Verknüpfungen mit Parametern
+    /// (z. B. ein Steam-Spiel über steam.exe) bekommen keinen Exe-Hinweis – sonst würden sie fremde Fenster schlucken.
+    /// </summary>
+    private static (string? exe, string? dir) MatchHints(string? target, string args)
+    {
+        if (string.IsNullOrEmpty(target)) return (null, null);
+        string? dir;
+        try { dir = Path.GetDirectoryName(target)?.ToLowerInvariant(); } catch { return (null, null); }
+        if (dir != null && !dir.EndsWith('\\')) dir += "\\";
+        if (string.IsNullOrWhiteSpace(args))
+            return (Path.GetFileName(target).ToLowerInvariant(), dir);
+        var m = System.Text.RegularExpressions.Regex.Match(args, @"--processStart(?:=|\s+)""?([^""\s]+\.exe)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return m.Success ? (Path.GetFileName(m.Groups[1].Value).ToLowerInvariant(), dir) : (null, null);
     }
 
     public static bool IsPackagedPath(string path) =>

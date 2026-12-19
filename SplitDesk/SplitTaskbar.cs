@@ -263,6 +263,44 @@ internal sealed class SplitTaskbar : Form
 
     private string _pinsSignature = "";
 
+    // App-ID, die ein Fenster selbst angibt (für die Zuordnung zu Pins); "" = keine
+    private readonly Dictionary<IntPtr, string> _winAumid = new();
+
+    /// <summary>Passenden Pin für ein laufendes Programm suchen (App-ID, Exe im Pin-Ordner, Explorer).</summary>
+    private PinInfo? MatchPin(string? exePath, string? aumid, List<IntPtr> windows)
+    {
+        string? exeName = null, exeLower = null;
+        if (exePath != null)
+        {
+            exeLower = exePath.ToLowerInvariant();
+            exeName = Path.GetFileName(exeLower);
+        }
+
+        string? winAumid = aumid?.ToLowerInvariant();
+        if (winAumid == null && windows.Count > 0)
+        {
+            var h = windows[0];
+            if (!_winAumid.TryGetValue(h, out var a)) _winAumid[h] = a = WinShell.GetAumid(h)?.ToLowerInvariant() ?? "";
+            if (a.Length > 0) winAumid = a;
+        }
+
+        foreach (var p in _pins)
+            if (p.MatchAumid != null && winAumid != null && p.MatchAumid == winAumid) return p;
+
+        if (exeName != null)
+        {
+            foreach (var p in _pins)
+                if (p.MatchExe == exeName && (p.MatchDir == null || exeLower!.StartsWith(p.MatchDir, StringComparison.Ordinal)))
+                    return p;
+
+            // Explorer-Pin von Windows 11 ist keine Exe-Verknüpfung, sondern nur eine App-ID
+            if (exeName == "explorer.exe")
+                foreach (var p in _pins)
+                    if (p.MatchAumid == "microsoft.windows.explorer") return p;
+        }
+        return null;
+    }
+
     private void ReloadPins()
     {
         _pinsSignature = Pins.Signature(_cfg());
@@ -316,6 +354,21 @@ internal sealed class SplitTaskbar : Form
             if (!running.TryGetValue(info.key, out var list)) running[info.key] = list = new List<IntPtr>();
             list.Add(h);
             infos.TryAdd(info.key, (info.exe, info.aumid));
+        }
+
+        // Laufende Programme zum passenden Pin legen, auch wenn der Pfad nicht exakt passt –
+        // sonst steht z. B. Discord oder der Explorer zweimal in der Leiste (Pin + offenes Fenster)
+        var pinKeys = new HashSet<string>(_pins.Select(p => p.Key));
+        foreach (var key in running.Keys.ToList())
+        {
+            if (pinKeys.Contains(key)) continue;
+            var (exe, aumid) = infos[key];
+            var pin = MatchPin(exe, aumid, running[key]);
+            if (pin == null) continue;
+            if (!running.TryGetValue(pin.Key, out var into)) running[pin.Key] = into = new List<IntPtr>();
+            into.AddRange(running[key]);
+            running.Remove(key);
+            infos.TryAdd(pin.Key, infos[key]);
         }
 
         var old = new Dictionary<string, Group>();
@@ -386,6 +439,7 @@ internal sealed class SplitTaskbar : Form
         _groups = result;
 
         foreach (var h in _winInfo.Keys.Where(k => !Native.IsWindow(k)).ToList()) _winInfo.Remove(h);
+        foreach (var h in _winAumid.Keys.Where(k => !Native.IsWindow(k)).ToList()) _winAumid.Remove(h);
         _flashing.RemoveWhere(h => !Native.IsWindow(h));
         _recent.RemoveAll(h => !Native.IsWindow(h));
 
