@@ -74,6 +74,7 @@ internal sealed class SplitTaskbar : Form
     private readonly HashSet<IntPtr> _flashing = new();
     private uint _shellHookMsg;
     private readonly System.Windows.Forms.Timer _refreshTimer = new() { Interval = 120 };
+    private readonly System.Windows.Forms.Timer _progressAnim = new() { Interval = 50 };
     private Group? _dragGroup;
     private Point _dragStart;
     private bool _dragging;
@@ -115,6 +116,8 @@ internal sealed class SplitTaskbar : Form
 
         _popupTimer.Tick += (_, _) => OnPopupTimer();
         _refreshTimer.Tick += (_, _) => RefreshWindows(); // stoppt sich dort selbst
+        _progressAnim.Tick += (_, _) => { if (Visible) Invalidate(); };
+        Badges.Changed += () => { if (Visible) Invalidate(); };
         _tray.Changed += () =>
         {
             if (!Visible) return;
@@ -660,6 +663,7 @@ internal sealed class SplitTaskbar : Form
         DrawStartIcon(g, _start, _pressed == startHit && _hover == startHit);
 
         // Apps
+        bool anyIndeterminate = false;
         foreach (var grp in _groups)
         {
             var hit = new Hit(Part.Group, grp);
@@ -673,13 +677,75 @@ internal sealed class SplitTaskbar : Form
             if (grp.Icon != null) g.DrawImage(grp.Icon, ir);
             else Txt.Draw(g, "", _glyphFont, white, ir, Fx.Center);
 
-            if (grp.Windows.Count > 0)
+            // Abzeichen (z. B. ungelesene Discord-Nachrichten) und Fortschritt, wie Programme sie Windows melden
+            bool badge = false;
+            var pst = Badges.ProgressState.None;
+            int pval = 0;
+            foreach (var w in grp.Windows)
+            {
+                if (Badges.HasOverlay(w)) badge = true;
+                var p = Badges.GetProgress(w);
+                if (pst == Badges.ProgressState.None && p.state != Badges.ProgressState.None) (pst, pval) = p;
+            }
+            // Abzeichen an einem versteckten Fenster (Programm läuft nur im Tray, z. B. Discord) → beim Pin zeigen
+            if (!badge && grp.Pin != null)
+                foreach (var w in Badges.OverlayWindows)
+                {
+                    if (grp.Windows.Contains(w) || !Native.IsWindow(w)) continue;
+                    var info = InfoFor(w);
+                    if (info.key == grp.Key || MatchPin(info.exe, info.aumid, new List<IntPtr> { w }) == grp.Pin) { badge = true; break; }
+                }
+
+            if (pst != Badges.ProgressState.None)
+            {
+                // Fortschrittsbalken ersetzt den Strich unter dem Symbol
+                int ih = Math.Max(2, R(3));
+                var track = new RectangleF(grp.Bounds.X + R(6), grp.Bounds.Bottom - ih - R(1), grp.Bounds.Width - R(12), ih);
+                Fx.FillRound(g, Color.FromArgb(70, 255, 255, 255), track, ih / 2f);
+                var col = pst.HasFlag(Badges.ProgressState.Error) ? Color.FromArgb(232, 17, 35)
+                        : pst.HasFlag(Badges.ProgressState.Paused) ? Color.FromArgb(252, 200, 0)
+                        : Color.FromArgb(6, 176, 37);
+                if (pst.HasFlag(Badges.ProgressState.Indeterminate))
+                {
+                    anyIndeterminate = true;
+                    float seg = track.Width * 0.35f;
+                    float pos = (Environment.TickCount64 % 1200) / 1200f * (track.Width + seg) - seg;
+                    float x0 = Math.Max(track.X, track.X + pos), x1 = Math.Min(track.Right, track.X + pos + seg);
+                    if (x1 > x0) Fx.FillRound(g, col, new RectangleF(x0, track.Y, x1 - x0, ih), ih / 2f);
+                }
+                else
+                {
+                    float fw = Math.Max(ih, track.Width * pval / Badges.ProgressMax);
+                    Fx.FillRound(g, col, new RectangleF(track.X, track.Y, fw, ih), ih / 2f);
+                }
+            }
+            else if (grp.Windows.Count > 0)
             {
                 int iw = active || flash ? R(16) : R(6), ih = Math.Max(2, R(3));
                 var col = flash ? Color.FromArgb(255, 160, 60) : active ? _accent : Color.FromArgb(157, 157, 160);
                 Fx.FillRound(g, col, new RectangleF(grp.Bounds.X + (grp.Bounds.Width - iw) / 2f,
                     grp.Bounds.Bottom - ih - R(1), iw, ih), ih / 2f);
             }
+
+            if (badge)
+            {
+                // kleiner roter Punkt oben rechts am Symbol, mit dunklem Rand zum Abheben
+                float rd = R(4), ring = R(2);
+                float cx = ir.Right - rd / 2f, cy = ir.Top + rd / 2f;
+                var oldMode = g.SmoothingMode;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var b = new SolidBrush(Color.FromArgb(28, 28, 28)))
+                    g.FillEllipse(b, cx - rd - ring, cy - rd - ring, (rd + ring) * 2, (rd + ring) * 2);
+                using (var b = new SolidBrush(Color.FromArgb(232, 17, 35)))
+                    g.FillEllipse(b, cx - rd, cy - rd, rd * 2, rd * 2);
+                g.SmoothingMode = oldMode;
+            }
+        }
+
+        // Unbestimmter Fortschritt läuft als Animation – Timer nur, solange es einen gibt
+        if (anyIndeterminate != _progressAnim.Enabled)
+        {
+            if (anyIndeterminate) _progressAnim.Start(); else _progressAnim.Stop();
         }
 
         // Pfeil

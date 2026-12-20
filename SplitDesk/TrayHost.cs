@@ -75,6 +75,7 @@ internal sealed class TrayHost : IDisposable
             }
             _area.TrayIcons.CollectionChanged += OnCollectionChanged;
             foreach (var icon in _area.TrayIcons) Subscribe(icon);
+            Badges.Attach(); // Abzeichen (z. B. Discord) und Fortschritt (Downloads) empfangen
             Changed?.Invoke();
         }
         catch
@@ -85,6 +86,7 @@ internal sealed class TrayHost : IDisposable
 
     public void Stop()
     {
+        Badges.Detach();
         var area = _area;
         _area = null;
         if (area != null)

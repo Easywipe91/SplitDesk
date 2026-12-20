@@ -497,6 +497,7 @@ internal sealed class TrayApp : ApplicationContext
             if (_tickCount % 4 == 0)
             {
                 _zones.Prune();
+                Badges.Prune();
                 Win.PruneCache();
             }
             if (!game) SnapshotIfStable(); // im Spiel bewegt sich nichts – Standby-Fall erzwingt ihn ohnehin
