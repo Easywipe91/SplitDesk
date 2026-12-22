@@ -5,6 +5,12 @@ namespace SplitDesk;
 
 internal static class Program
 {
+    /// <summary>
+    /// Automatischer Test auf dem Build-Server (tests/SmokeTest): eingespielte Tasten gelten wie echte,
+    /// und die Leiste schreibt ihre Positionen ins Log.
+    /// </summary>
+    public static readonly bool TestMode = Environment.GetEnvironmentVariable("SPLITDESK_TEST") == "1";
+
     public const string ExitSignalName = "SplitDesk_Exit";
     private const string MutexName = "SplitDesk_SingleInstance";
 

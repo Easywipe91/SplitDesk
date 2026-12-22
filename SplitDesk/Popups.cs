@@ -688,6 +688,7 @@ internal sealed class SnapAssist : AcrylicPopup
 
     private readonly System.Windows.Forms.Timer _outside = new() { Interval = 60 };
     private bool _armed;
+    private IntPtr _fgAtShow;
 
     public SnapAssist()
     {
@@ -696,6 +697,9 @@ internal sealed class SnapAssist : AcrylicPopup
         _outside.Tick += (_, _) =>
         {
             if (!Visible) { _outside.Stop(); return; }
+            // Inzwischen ist ein anderes Fenster vorne (z. B. ein Spiel) → nicht darüber stehen bleiben
+            var fg = Native.GetForegroundWindow();
+            if (fg != Handle && fg != _fgAtShow && fg != IntPtr.Zero) { HideNow(); return; }
             bool down = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
             if (!down) { _armed = true; return; }
             if (_armed && !Bounds.Contains(Cursor.Position)) HideNow();
@@ -755,7 +759,8 @@ internal sealed class SnapAssist : AcrylicPopup
         if (_cells.Count == 0) return;
 
         Show();
-        Activate();
+        Win.ForceActivate(Handle); // sonst verweigert Windows teils den Fokus und Esc käme nicht an
+        _fgAtShow = Native.GetForegroundWindow();
         _armed = false;
         _outside.Start();
         Invalidate();

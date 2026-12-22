@@ -10,7 +10,12 @@ namespace SplitDesk;
 /// </summary>
 internal static class Updater
 {
-    private const string LatestApi = "https://api.github.com/repos/Easywipe91/SplitDesk/releases/latest";
+    private static readonly string LatestApi = TestApi() ?? "https://api.github.com/repos/Easywipe91/SplitDesk/releases/latest";
+
+    /// <summary>Nur im automatischen Test: Update-Server auf demselben Rechner (nie eine fremde Adresse).</summary>
+    private static string? TestApi() =>
+        Program.TestMode && Environment.GetEnvironmentVariable("SPLITDESK_TEST_API") is { } u
+        && u.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) ? u : null;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
     internal sealed record Release(Version Version, string Tag, string DownloadUrl, string Notes, string? ChecksumUrl);

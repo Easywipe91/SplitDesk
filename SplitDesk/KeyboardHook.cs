@@ -111,7 +111,7 @@ internal sealed class KeyboardHook : IDisposable
                 var kk = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
                 bool injected = (kk.flags & LLKHF_INJECTED) != 0;
                 bool isWin = kk.vkCode is 0x5B or 0x5C;
-                if (!injected)
+                if (!injected || Program.TestMode)
                 {
                     if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
                     {

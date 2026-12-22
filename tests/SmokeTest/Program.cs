@@ -1,0 +1,604 @@
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+// Automatischer Test der fertigen SplitDesk.exe auf einem echten Windows (läuft auf dem Build-Server vor jedem Release).
+// Aufruf: SmokeTest <SplitDesk.exe> <Ordner für Screenshots>. Rückgabe 0 = alles gut.
+// Achtung: setzt die SplitDesk-Einstellungen zurück – nicht auf dem eigenen PC ausführen.
+
+internal static class SmokeTest
+{
+    private static string _exe = "", _shots = "";
+    private static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SplitDesk");
+    private static readonly List<string> Failed = new();
+    private static int _shotNo;
+    private static int W, H;
+    private const int BarH = 48;
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        if (args.Contains("--window")) { Application.Run(new TestWindow(false)); return 0; }
+        if (args.Contains("--game")) { Application.Run(new TestWindow(true)); return 0; }
+        if (Environment.GetEnvironmentVariable("CI") != "true") { Console.WriteLine("Nur für den Build-Server."); return 2; }
+
+        _exe = Path.GetFullPath(args[0]);
+        _shots = Path.GetFullPath(args[1]);
+        Directory.CreateDirectory(_shots);
+        Environment.SetEnvironmentVariable("SPLITDESK_TEST", "1");
+
+        U.SetResolution(1920, 1080);
+        Thread.Sleep(2000);
+        var b = Screen.PrimaryScreen!.Bounds;
+        W = b.Width; H = b.Height;
+        Console.WriteLine($"Bildschirm {W}×{H}, Skalierung {U.GetDpiForSystem() * 100 / 96} %");
+
+        foreach (var (name, test) in new (string, Action)[]
+                 {
+                     ("Start", Start), ("Fenster", Windows), ("Spiel und Maus", Game), ("Menüs", Menus),
+                     ("Zweiter Start", SecondStart), ("Absturzwächter", Watchdog), ("Beenden", Quit),
+                     ("Update", Update), ("Update mit falscher Prüfsumme", BadUpdate), ("Rückfall", Rollback),
+                 })
+        {
+            Console.WriteLine($"== {name}");
+            try { test(); }
+            catch (Exception ex) { Check($"{name}: {ex.GetType().Name} {ex.Message}", false); }
+        }
+
+        var log = LogText();
+        var bad = log.Split('\n').Where(l => Regex.IsMatch(l, @"Absturz:|Fehler \(UI\)|Fehler beim Start| zeichnen: |  Takt: |RefreshWindows: |Tastatur-Hook: ")).Take(5).ToList();
+        Check("Keine Fehler im Log" + string.Concat(bad.Select(l => "\n        " + l.Trim())), bad.Count == 0);
+        KillAll();
+        File.WriteAllText(Path.Combine(_shots, "log.txt"), log);
+
+        Console.WriteLine(Failed.Count == 0 ? "\nALLES GUT" : $"\n{Failed.Count} FEHLER:\n  " + string.Join("\n  ", Failed));
+        return Failed.Count == 0 ? 0 : 1;
+    }
+
+    // ---------------- Tests ----------------
+
+    private const string Config = """
+        {"ConfigVersion":3,"HideWindowsTaskbar":true,"AutoUpdate":AUTO,"ClipCursorInGames":true,
+         "Games":["testgame.exe"],"GameSide":"Left","ShowSysStats":true,"OwnStartMenu":true}
+        """;
+
+    private static void Reset(bool autoUpdate = false)
+    {
+        KillAll();
+        if (Directory.Exists(Data))
+            foreach (var f in Directory.GetFiles(Data).Where(f => !f.EndsWith("log.txt"))) File.Delete(f);
+        Directory.CreateDirectory(Data);
+        File.WriteAllText(Path.Combine(Data, "config.json"), Config.Replace("AUTO", autoUpdate ? "true" : "false"));
+    }
+
+    private static void Start()
+    {
+        KillAll();
+        if (Directory.Exists(Data)) Directory.Delete(Data, true);
+        Reset();
+        Launch(_exe, "--background");
+        Check("Beide Leisten sichtbar", Until(BarsVisible, 20));
+        Check("Windows-Taskleiste ausgeblendet", Until(() => !ExplorerBarVisible(), 5));
+        Thread.Sleep(1500);
+        Shot("start");
+    }
+
+    private static void Windows()
+    {
+        var h = OpenWindow("--window", "SmokeTest.exe", "Testfenster");
+        var left = new Rectangle(0, 0, W / 2, H - BarH);
+        var right = new Rectangle(W / 2, 0, W / 2, H - BarH);
+
+        U.Keys(0x11, 0x12, 0x27);
+        Check("Strg+Alt+Rechts: rechte Hälfte", Until(() => Near(U.Visible(h), right), 4), U.Visible(h));
+        U.Keys(0x11, 0x12, 0x25);
+        Check("Strg+Alt+Links: linke Hälfte", Until(() => Near(U.Visible(h), left), 4), U.Visible(h));
+        Shot("angedockt");
+
+        U.Keys(0x5B, 0x25);
+        Check("Win+Links: linke Spalte", Until(() => Near(U.Visible(h), left with { Width = W / 4 }), 4), U.Visible(h));
+        Check("Fensterauswahl für die freie Seite öffnet", Until(() => Popup(300, 500) != IntPtr.Zero, 4));
+        Thread.Sleep(500);
+        Shot("spalte");
+        U.Keys(0x1B);
+        Check("Esc schließt die Fensterauswahl", Until(() => Popup(300, 500) == IntPtr.Zero, 3));
+
+        // … und sie bleibt nicht stehen, wenn ein anderes Fenster nach vorne kommt
+        Focus(h);
+        U.Keys(0x11, 0x12, 0x25);
+        Thread.Sleep(500);
+        U.Keys(0x5B, 0x25);
+        Until(() => Popup(300, 500) != IntPtr.Zero, 4);
+        Thread.Sleep(300);
+        U.SetForegroundWindow(h);
+        Check("Fensterauswahl verschwindet bei Fensterwechsel", Until(() => Popup(300, 500) == IntPtr.Zero, 3));
+        Focus(h);
+
+        U.ShowWindow(h, 9);
+        U.SetWindowPos(h, IntPtr.Zero, W / 2 + 200, 150, 500, 400, 0x4);
+        Thread.Sleep(600);
+        U.ShowWindow(h, 3);
+        Check("Maximieren füllt nur die rechte Hälfte", Until(() => Near(U.Visible(h), right), 4), U.Visible(h));
+    }
+
+    private static void Game()
+    {
+        var zone = new Rectangle(0, 0, W / 2, H);
+        U.SetCursorPos(W / 4, H / 2);
+        var h = OpenWindow("--game", "testgame.exe", "Testspiel");
+        Check("Spiel randlos auf der linken Hälfte", Until(() => U.Rect(h) == zone, 6), U.Rect(h));
+        U.SetCursorPos(W / 4, H / 2);
+        Check("Maus im Spiel gefangen", Until(() => U.Foreground() == h && zone.Contains(U.Clip()) && U.Clip().Width <= W / 2, 6), U.Clip());
+        Shot("spiel");
+
+        for (int i = 1; i <= 5; i++)
+        {
+            // Das Testspiel fängt die Maus selbst ständig neu ein, solange es vorne ist – wie manche echten Spiele
+            var sw = Stopwatch.StartNew();
+            U.Keys(0x5B);
+            bool free = Until(() => U.Clip().Width >= W, 3, 2);
+            long ms = sw.ElapsedMilliseconds;
+            Check($"Win-Taste {i}: Maus frei nach {ms} ms", free && ms < 150);
+            Check("  Startmenü offen", Until(() => Popup(400, 500) != IntPtr.Zero, 4));
+            U.SetCursorPos(W * 3 / 4, H / 2);
+            Thread.Sleep(900);
+            Check("  Maus bleibt auf der anderen Hälfte", U.Cursor().X > W / 2 && U.Clip().Width >= W, U.Clip());
+            if (i == 1) Shot("maus_frei");
+            U.SetCursorPos(W / 4, 60);
+            U.Click();
+            Check("  Zurück im Spiel: wieder gefangen", Until(() => U.Foreground() == h && U.Clip().Width <= W / 2, 5), U.Clip());
+            Thread.Sleep(1600);
+        }
+        Kill("testgame");
+        Check("Spiel zu: Maus frei", Until(() => U.Clip().Width >= W, 4), U.Clip());
+    }
+
+    private static void Menus()
+    {
+        U.SetCursorPos(W / 4, H / 3);
+        U.Keys(0x5B);
+        Check("Startmenü öffnet", Until(() => Popup(400, 500) != IntPtr.Zero, 4));
+        Thread.Sleep(2500);
+        Shot("startmenue");
+        U.Type("cmd");
+        Thread.Sleep(1200);
+        Shot("startmenue_suche");
+        U.Keys(0x1B);
+        if (!Until(() => Popup(400, 500) == IntPtr.Zero, 1)) U.Keys(0x1B);
+        Check("Esc schließt das Startmenü", Until(() => Popup(400, 500) == IntPtr.Zero, 3));
+
+        foreach (var (part, name) in new[] { ("system", "Sound-Menü"), ("clock", "Kalender") })
+        {
+            Thread.Sleep(600);
+            U.SetCursorPos(Pos(part));
+            U.Click();
+            Check($"{name} öffnet", Until(() => Popup(250, 150) != IntPtr.Zero, 6));
+            Thread.Sleep(1500);
+            Shot(part == "system" ? "sound" : "kalender");
+            U.Keys(0x1B);
+            Check($"{name} schließt", Until(() => Popup(250, 150) == IntPtr.Zero, 3));
+        }
+
+        // Früherer Absturz: Programm schließt sich, während sein Rechtsklick-Menü offen ist
+        Check("Testfenster in der Leiste", Until(() => LastBar().Contains("g:smoketest.exe="), 6));
+        U.SetCursorPos(Pos("g:smoketest.exe"));
+        Thread.Sleep(300);
+        U.Click(right: true);
+        Check("Rechtsklick-Menü öffnet", Until(() => Popup(150, 150) != IntPtr.Zero, 4));
+        Thread.Sleep(500);
+        Shot("kontextmenue");
+        var menu = U.Rect(Popup(150, 150));
+        int pid = MainPid();
+        KillWindows();
+        Thread.Sleep(2500);
+        for (int y = menu.Bottom - 10; y > menu.Top; y -= 12) { U.SetCursorPos(menu.X + 40, y); Thread.Sleep(40); }
+        Thread.Sleep(500);
+        Check("Kein Absturz, wenn das Programm dabei endet", MainPid() == pid && pid != 0);
+        U.Keys(0x1B);
+    }
+
+    private static void SecondStart()
+    {
+        Launch(_exe, "");
+        IntPtr s = IntPtr.Zero;
+        Check("Zweiter Start öffnet die Einstellungen", Until(() => (s = OwnWindows().FirstOrDefault(h => U.Title(h).StartsWith("SplitDesk –"))) != IntPtr.Zero, 8));
+        Thread.Sleep(1200);
+        Shot("einstellungen");
+        if (s != IntPtr.Zero) U.PostMessage(s, 0x10, IntPtr.Zero, IntPtr.Zero);
+        Check("Nur eine Instanz", Until(() => Mains().Count == 1, 5));
+    }
+
+    private static void Watchdog()
+    {
+        int old = MainPid();
+        Process.GetProcessById(old).Kill();
+        Check("Nach Absturz automatisch neu gestartet", Until(() => MainPid() is var p && p != 0 && p != old && BarsVisible(), 25));
+        Thread.Sleep(2000);
+    }
+
+    private static void Quit()
+    {
+        Launch(_exe, "--quit").WaitForExit(15000);
+        Check("Sauber beendet", Until(() => Mains().Count == 0, 10));
+        Check("Kein Neustart durch den Wächter", !Until(() => Mains().Count > 0, 4));
+        Check("Windows-Taskleiste wieder da", !_explorerSeen || Until(ExplorerBarVisible, 5));
+    }
+
+    private static void Update()
+    {
+        var exe = PrepareUpdateDir();
+        using var srv = new UpdateServer(exe, goodChecksum: true);
+        Environment.SetEnvironmentVariable("SPLITDESK_TEST_API", srv.Api);
+        Reset(autoUpdate: true);
+        Launch(exe, "--background");
+        Check("Start vor dem Update", Until(BarsVisible, 20));
+        int old = MainPid();
+        Check("Update geladen und neu gestartet", Until(() => MainPid() is var p && p != 0 && p != old && BarsVisible(), 70));
+        Check("Alte Version aufgehoben", File.Exists(exe + ".old"));
+        Thread.Sleep(2000);
+        Shot("nach_update");
+        KillAll();
+    }
+
+    private static void BadUpdate()
+    {
+        var exe = PrepareUpdateDir();
+        using var srv = new UpdateServer(exe, goodChecksum: false);
+        Environment.SetEnvironmentVariable("SPLITDESK_TEST_API", srv.Api);
+        Reset(autoUpdate: true);
+        Launch(exe, "--background");
+        Check("Start", Until(BarsVisible, 20));
+        int old = MainPid();
+        Check("Beschädigter Download abgelehnt", Until(() => Regex.IsMatch(LogText(), "Update-Download: (Prüfsumme|Checksum)"), 50));
+        Thread.Sleep(3000);
+        Check("Läuft unverändert weiter", MainPid() == old && !File.Exists(exe + ".old") && !File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "SplitDesk.new.exe")));
+        KillAll();
+        Environment.SetEnvironmentVariable("SPLITDESK_TEST_API", null);
+    }
+
+    private static void Rollback()
+    {
+        var exe = PrepareUpdateDir();
+        File.Copy(exe, exe + ".old");
+        Reset();
+        var v = FileVersionInfo.GetVersionInfo(exe).ProductVersion!.Split('+')[0];
+        File.WriteAllText(Path.Combine(Data, "update.json"), $$"""{"From":"0.0.1","To":"{{v}}","Starts":2}""");
+        Launch(exe, "--background");
+        Check("Fehlerhafte Version beiseite gelegt", Until(() => File.Exists(exe + ".failed"), 15));
+        Check("Vorherige Version läuft", Until(BarsVisible, 25));
+        Check("Fehlerhafte Version wird übersprungen", File.ReadAllText(Path.Combine(Data, "config.json")).Contains($"\"SkippedVersion\": \"{v}\""));
+        KillAll();
+    }
+
+    // ---------------- Hilfen ----------------
+
+    private static string PrepareUpdateDir()
+    {
+        KillAll();
+        var dir = Path.Combine(Path.GetTempPath(), "sd-update");
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        Directory.CreateDirectory(dir);
+        var exe = Path.Combine(dir, "SplitDesk.exe");
+        File.Copy(_exe, exe);
+        return exe;
+    }
+
+    private static void Check(string what, bool ok, object? got = null)
+    {
+        Console.WriteLine($"  {(ok ? "ok    " : "FEHLER")} {what}{(!ok && got != null ? $"  → {got}" : "")}");
+        if (ok) return;
+        Failed.Add(what);
+        Shot("fehler");
+    }
+
+    private static bool Until(Func<bool> cond, double seconds, int stepMs = 50)
+    {
+        var sw = Stopwatch.StartNew();
+        do
+        {
+            try { if (cond()) return true; } catch { }
+            Thread.Sleep(stepMs);
+        } while (sw.Elapsed.TotalSeconds < seconds);
+        return false;
+    }
+
+    private static Process Launch(string exe, string args) =>
+        Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false })!;
+
+    private static IntPtr OpenWindow(string arg, string exeName, string title)
+    {
+        var self = Environment.ProcessPath!;
+        var exe = Path.Combine(Path.GetDirectoryName(self)!, exeName);
+        if (!File.Exists(exe)) File.Copy(self, exe); // gleicher Test, anderer Programmname (für die Spiele-Erkennung)
+        Launch(exe, arg);
+        IntPtr h = IntPtr.Zero;
+        if (!Until(() => (h = U.FindWindow(null, title)) != IntPtr.Zero && U.IsWindowVisible(h), 15)) throw new Exception($"{title} öffnet nicht");
+        Thread.Sleep(800);
+        Focus(h);
+        return h;
+    }
+
+    private static void Focus(IntPtr h)
+    {
+        for (int i = 0; i < 5 && U.Foreground() != h; i++)
+        {
+            var r = U.Rect(h);
+            U.SetForegroundWindow(h);
+            Thread.Sleep(150);
+            if (U.Foreground() == h) return;
+            U.SetCursorPos(r.X + r.Width / 2, r.Y + r.Height / 2);
+            U.Click();
+            Thread.Sleep(300);
+        }
+    }
+
+    private static List<Process> Mains()
+    {
+        var list = new List<Process>();
+        foreach (var p in Process.GetProcessesByName("SplitDesk"))
+            if (!U.CommandLine(p).Contains("--watchdog")) list.Add(p);
+        return list;
+    }
+
+    private static int MainPid() => Mains().FirstOrDefault()?.Id ?? 0;
+
+    private static void Kill(string name)
+    {
+        foreach (var p in Process.GetProcessesByName(name))
+            if (p.Id != Environment.ProcessId) try { p.Kill(); p.WaitForExit(5000); } catch { }
+    }
+
+    private static void KillWindows() { Kill("SmokeTest"); Kill("testgame"); }
+
+    private static void KillAll()
+    {
+        // Wächter zuerst, sonst startet er SplitDesk wieder
+        for (int i = 0; i < 3; i++)
+        {
+            foreach (var p in Process.GetProcessesByName("SplitDesk").OrderByDescending(p => U.CommandLine(p).Contains("--watchdog")))
+                try { p.Kill(); p.WaitForExit(5000); } catch { }
+            Thread.Sleep(300);
+        }
+        KillWindows();
+    }
+
+    private static List<IntPtr> OwnWindows()
+    {
+        var pids = Mains().Select(p => p.Id).ToHashSet();
+        return U.TopWindows().Where(h => pids.Contains(U.Pid(h)) && U.IsWindowVisible(h)).ToList();
+    }
+
+    private static bool IsBar(IntPtr h) => U.Rect(h) is { Height: BarH } r && r.Bottom == H && r.Width == W / 2;
+    private static bool BarsVisible() => OwnWindows().Count(IsBar) == 2;
+
+    /// <summary>Offenes Menü/Flyout von SplitDesk ab dieser Größe.</summary>
+    private static IntPtr Popup(int minW, int minH) => OwnWindows().FirstOrDefault(h =>
+        !IsBar(h) && U.Title(h).Length == 0 && !U.ClassName(h).StartsWith("Shell_") && U.Rect(h) is var r
+        && r.Width >= minW && r.Height >= minH && r.Width < W / 2 && r.Bottom <= H - BarH + 2 && r.X >= 0 && r.Y >= 0);
+
+    private static bool _explorerSeen;
+
+    private static bool ExplorerBarVisible()
+    {
+        foreach (var h in U.TopWindows().Where(h => U.ClassName(h) == "Shell_TrayWnd"))
+        {
+            string name;
+            try { name = Process.GetProcessById(U.Pid(h)).ProcessName; } catch { continue; }
+            if (!name.Equals("explorer", StringComparison.OrdinalIgnoreCase)) continue;
+            _explorerSeen = true;
+            if (U.IsWindowVisible(h)) return true;
+        }
+        return false;
+    }
+
+    private static string LogText()
+    {
+        try
+        {
+            using var fs = new FileStream(Path.Combine(Data, "log.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return new StreamReader(fs, Encoding.UTF8).ReadToEnd();
+        }
+        catch { return ""; }
+    }
+
+    private static string LastBar() => LogText().Split('\n').LastOrDefault(l => l.Contains("TEST bar=0 ")) ?? "";
+
+    private static Point Pos(string part)
+    {
+        var m = Regex.Match(LastBar(), " " + Regex.Escape(part) + @"=(-?\d+),(-?\d+)");
+        if (!m.Success) throw new Exception($"{part} nicht in der Leiste gefunden: {LastBar()}");
+        return new Point(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value));
+    }
+
+    private static bool Near(Rectangle a, Rectangle b) =>
+        Math.Abs(a.X - b.X) <= 3 && Math.Abs(a.Y - b.Y) <= 3 && Math.Abs(a.Right - b.Right) <= 3 && Math.Abs(a.Bottom - b.Bottom) <= 3;
+
+    private static void Shot(string name)
+    {
+        try
+        {
+            using var bmp = new Bitmap(W, H);
+            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(0, 0, 0, 0, bmp.Size);
+            bmp.Save(Path.Combine(_shots, $"{++_shotNo:00}_{name}.png"), ImageFormat.Png);
+        }
+        catch (Exception ex) { Console.WriteLine("  Screenshot: " + ex.Message); }
+    }
+}
+
+/// <summary>Normales Fenster bzw. „Spiel“, das die Maus selbst ständig einfängt, solange es vorne ist.</summary>
+internal sealed class TestWindow : Form
+{
+    private readonly System.Windows.Forms.Timer _t = new() { Interval = 100 };
+
+    public TestWindow(bool game)
+    {
+        Text = game ? "Testspiel" : "Testfenster";
+        BackColor = game ? Color.DarkRed : Color.SteelBlue;
+        StartPosition = FormStartPosition.Manual;
+        Bounds = new Rectangle(200, 150, 700, 500);
+        if (!game) return;
+        _t.Tick += (_, _) =>
+        {
+            if (U.Foreground() == Handle && Bounds.Contains(Cursor.Position)) Cursor.Clip = Bounds;
+        };
+        _t.Start();
+    }
+}
+
+/// <summary>Kleiner GitHub-Ersatz auf demselben Rechner.</summary>
+internal sealed class UpdateServer : IDisposable
+{
+    private readonly HttpListener _http = new();
+    private readonly byte[] _file;
+    private readonly string _sum;
+    private bool _served;
+    public string Api { get; }
+
+    public UpdateServer(string exe, bool goodChecksum)
+    {
+        _file = File.ReadAllBytes(exe);
+        _sum = goodChecksum ? Convert.ToHexString(SHA256.HashData(_file)) : new string('0', 64);
+        int port = Random.Shared.Next(20000, 40000);
+        var root = $"http://127.0.0.1:{port}/";
+        Api = root + "releases/latest";
+        _http.Prefixes.Add(root);
+        _http.Start();
+        _ = Task.Run(async () =>
+        {
+            while (_http.IsListening)
+            {
+                try
+                {
+                    var c = await _http.GetContextAsync();
+                    var path = c.Request.Url!.AbsolutePath;
+                    byte[] body;
+                    if (path.EndsWith("/latest"))
+                        // nach dem Download nichts Neues mehr anbieten, sonst aktualisiert sich die Kopie endlos
+                        body = Encoding.UTF8.GetBytes($$"""
+                            {"tag_name":"{{(_served ? "v0.0.1" : "v99.0.0")}}","body":"Testversion","assets":[
+                              {"name":"SplitDesk.exe","browser_download_url":"{{root}}SplitDesk.exe"},
+                              {"name":"SplitDesk.exe.sha256","browser_download_url":"{{root}}sum"}]}
+                            """);
+                    else if (path.EndsWith("/SplitDesk.exe")) { body = _file; _served = true; }
+                    else if (path.EndsWith("/sum")) body = Encoding.ASCII.GetBytes(_sum);
+                    else { c.Response.StatusCode = 404; c.Response.Close(); continue; }
+                    c.Response.ContentLength64 = body.Length;
+                    await c.Response.OutputStream.WriteAsync(body);
+                    c.Response.Close();
+                }
+                catch { }
+            }
+        });
+    }
+
+    public void Dispose() => _http.Close();
+}
+
+/// <summary>Windows-Aufrufe.</summary>
+internal static class U
+{
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; public readonly Rectangle R2 => Rectangle.FromLTRB(L, T, R, B); }
+    private delegate bool EnumProc(IntPtr h, IntPtr l);
+
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int size);
+    [DllImport("user32.dll")] private static extern bool GetClipCursor(out RECT r);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string? cls, string? title);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")] public static extern IntPtr Foreground();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+    [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+
+    public static void SetCursorPos(Point p) => SetCursorPos(p.X, p.Y);
+    public static Rectangle Rect(IntPtr h) { GetWindowRect(h, out var r); return r.R2; }
+    public static Rectangle Visible(IntPtr h) => DwmGetWindowAttribute(h, 9, out var r, 16) == 0 ? r.R2 : Rect(h);
+    public static Rectangle Clip() { GetClipCursor(out var r); return r.R2; }
+    public static Point Cursor() { GetCursorPos(out var p); return p; }
+    public static int Pid(IntPtr h) { GetWindowThreadProcessId(h, out int p); return p; }
+    public static string Title(IntPtr h) { var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }
+    public static string ClassName(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+
+    public static List<IntPtr> TopWindows()
+    {
+        var l = new List<IntPtr>();
+        EnumWindows((h, _) => { l.Add(h); return true; }, IntPtr.Zero);
+        return l;
+    }
+
+    public static void Keys(params byte[] keys)
+    {
+        foreach (var k in keys) { keybd_event(k, 0, Ext(k), UIntPtr.Zero); Thread.Sleep(20); }
+        foreach (var k in keys.Reverse()) { keybd_event(k, 0, Ext(k) | 2, UIntPtr.Zero); Thread.Sleep(20); }
+    }
+
+    private static uint Ext(byte k) => k is >= 0x25 and <= 0x28 or 0x5B ? 1u : 0u;
+
+    public static void Type(string text) { foreach (var c in text.ToUpperInvariant()) { Keys((byte)c); Thread.Sleep(40); } }
+
+    public static void Click(bool right = false)
+    {
+        Thread.Sleep(80);
+        mouse_event(1, 1, 0, 0, UIntPtr.Zero); // kleine Bewegung, damit die Fenster den Zeiger bemerken
+        Thread.Sleep(80);
+        mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(60);
+        mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero);
+    }
+
+    // Befehlszeile eines Prozesses (um den Wächter von der App zu unterscheiden)
+    [DllImport("ntdll.dll")] private static extern int NtQueryInformationProcess(IntPtr p, int cls, IntPtr buf, int size, out int ret);
+
+    public static string CommandLine(Process p)
+    {
+        var buf = Marshal.AllocHGlobal(8192);
+        try
+        {
+            if (NtQueryInformationProcess(p.Handle, 60 /*ProcessCommandLineInformation*/, buf, 8192, out _) != 0) return "";
+            int len = (ushort)Marshal.ReadInt16(buf);
+            return Marshal.PtrToStringUni(Marshal.ReadIntPtr(buf, 8), len / 2) ?? "";
+        }
+        catch { return ""; }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DEVMODE
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        public short SpecVersion, DriverVersion, Size, DriverExtra;
+        public int Fields, PosX, PosY, Orientation, FixedOutput;
+        public short Color, Duplex, YRes, TTOption, Collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string FormName;
+        public short LogPixels;
+        public int BitsPerPel, Width, Height, Flags, Frequency, I1, I2, I3, I4, I5, I6, I7, I8;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool EnumDisplaySettings(string? dev, int mode, ref DEVMODE dm);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+
+    public static void SetResolution(int w, int h)
+    {
+        var dm = new DEVMODE { Size = (short)Marshal.SizeOf<DEVMODE>() };
+        if (!EnumDisplaySettings(null, -1, ref dm)) return;
+        dm.Width = w;
+        dm.Height = h;
+        dm.Fields = 0x80000 | 0x100000;
+        Console.WriteLine("Auflösung setzen: " + ChangeDisplaySettings(ref dm, 0));
+    }
+}

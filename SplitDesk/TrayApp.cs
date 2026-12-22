@@ -483,10 +483,9 @@ internal sealed class TrayApp : ApplicationContext
             if (_cfg.HideWindowsTaskbar && _tickCount % (3 * slow) == 0) _ = Notes.RefreshCountAsync();
             if (_cfg.HideWindowsTaskbar && _tickCount % (30 * slow) == 0)
                 Perf.Run("Netzlaufwerke", () => { foreach (var bar in Bars) bar.CheckDrives(); });
-            if (_cfg.HideWindowsTaskbar && _cfg.ShowSysStats && _tickCount % (4 * slow) == 0)
+            if (_cfg.HideWindowsTaskbar && _cfg.ShowSysStats && _tickCount % 4 == 0)
             {
-                // etwa alle 3 Sekunden (im Spiel alle 12), im Hintergrund; im Spiel ohne teure GPU-Abfragen
-                SysStats.Light = game;
+                // etwa alle 3 Sekunden (auch im Spiel), im Hintergrund
                 if (Interlocked.Exchange(ref _statsBusy, 1) == 0)
                 {
                     _ = Task.Run(() =>

@@ -616,6 +616,13 @@ internal sealed class SplitTaskbar : Form
         _stride = stride;
         for (int i = 0; i < _groups.Count; i++)
             _groups[i].Bounds = new Rectangle(x0 + (i + 1) * stride, top, Math.Min(bw, stride - R(2)), bh);
+
+        if (Program.TestMode && Visible)
+        {
+            string Pos(Rectangle r) => $"{Left + r.X + r.Width / 2},{Top + r.Y + r.Height / 2}";
+            Log.Write($"TEST bar={Left} start={Pos(_start)} system={Pos(_system)} clock={Pos(_clock)} self={Pos(_self)} " +
+                      string.Join(' ', _groups.Select(g => $"g:{Path.GetFileName(g.ExePath ?? g.Key).Replace(' ', '_').ToLowerInvariant()}={Pos(g.Bounds)}")));
+        }
     }
 
     // ---------------- Zeichnen ----------------
