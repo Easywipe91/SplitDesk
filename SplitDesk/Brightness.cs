@@ -47,6 +47,42 @@ internal static class Brightness
         return _monitors = arr;
     }
 
+    /// <summary>Verbindung zum Monitor verwerfen – nach Standby oder Monitorwechsel gilt die alte nicht mehr.</summary>
+    private static void Reset()
+    {
+        if (_monitors != null)
+            try { DestroyPhysicalMonitors((uint)_monitors.Length, _monitors); } catch { }
+        _monitors = null;
+    }
+
+    private static bool TryRead()
+    {
+        var mons = Monitors();
+        if (mons == null) return false;
+        foreach (var m in mons)
+        {
+            if (!GetVCPFeatureAndVCPFeatureReply(m.Handle, VcpBrightness, IntPtr.Zero, out uint cur, out uint max) || max == 0) continue;
+            Level = (int)Math.Round(cur * 100.0 / max);
+            if (Supported != true) Log.Write($"Helligkeit per DDC/CI verfügbar ({m.Description}, {Level} %)");
+            Supported = true;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryWrite(int level)
+    {
+        var mons = Monitors();
+        if (mons == null) return false;
+        bool ok = false;
+        foreach (var m in mons)
+        {
+            if (!GetVCPFeatureAndVCPFeatureReply(m.Handle, VcpBrightness, IntPtr.Zero, out _, out uint max) || max == 0) continue;
+            ok |= SetVCPFeature(m.Handle, VcpBrightness, (uint)Math.Round(level * max / 100.0));
+        }
+        return ok;
+    }
+
     /// <summary>Helligkeit lesen (im Hintergrund aufrufen).</summary>
     public static void Refresh()
     {
@@ -54,28 +90,36 @@ internal static class Brightness
         {
             try
             {
-                var mons = Monitors();
-                if (mons != null)
-                    foreach (var m in mons)
-                    {
-                        if (!GetVCPFeatureAndVCPFeatureReply(m.Handle, VcpBrightness, IntPtr.Zero, out uint cur, out uint max) || max == 0) continue;
-                        Level = (int)Math.Round(cur * 100.0 / max);
-                        if (Supported != true) Log.Write($"Helligkeit per DDC/CI verfügbar ({m.Description}, {Level} %)");
-                        Supported = true;
-                        Changed?.Invoke();
-                        return;
-                    }
-                if (Supported == null) Log.Write("Helligkeit: Monitor meldet kein DDC/CI (im Monitor-Menü aktivieren?)");
-                Supported = false;
+                bool ok = TryRead();
+                if (!ok)
+                {
+                    Reset(); // mit frischer Verbindung noch einmal
+                    ok = TryRead();
+                }
+                if (!ok && Supported != true)
+                {
+                    if (Supported == null) Log.Write("Helligkeit: Monitor meldet kein DDC/CI (im Monitor-Menü aktivieren?)");
+                    Supported = false;
+                }
+                // Hat es schon einmal funktioniert, bleibt das Symbol: der Monitor schläft oder wacht gerade auf
+                else if (!ok) Log.WriteLimited("ddc", "Helligkeit: Monitor antwortet gerade nicht", 600);
             }
             catch (Exception ex)
             {
-                Supported = false;
-                Log.Write("Helligkeit: " + ex.Message);
+                if (Supported != true) Supported = false;
+                Log.WriteLimited("ddc", "Helligkeit: " + ex.Message, 600);
             }
         }
         Changed?.Invoke();
     }
+
+    /// <summary>Nach Standby oder Monitorwechsel: Verbindung nach kurzer Wartezeit neu aufbauen.</summary>
+    public static void ReconnectSoon() => _ = Task.Run(async () =>
+    {
+        await Task.Delay(5000); // Monitor braucht nach dem Aufwachen einen Moment
+        lock (Gate) Reset();
+        Refresh();
+    });
 
     public static void RefreshAsync() => ThreadPool.QueueUserWorkItem(_ => Refresh());
 
@@ -104,25 +148,12 @@ internal static class Brightness
             {
                 try
                 {
-                    var mons = Monitors();
-                    if (mons == null) continue;
-                    foreach (var m in mons)
-                    {
-                        if (!GetVCPFeatureAndVCPFeatureReply(m.Handle, VcpBrightness, IntPtr.Zero, out _, out uint max) || max == 0) continue;
-                        SetVCPFeature(m.Handle, VcpBrightness, (uint)Math.Round(level * max / 100.0));
-                    }
+                    if (TryWrite(level)) continue;
+                    Reset();
+                    if (!TryWrite(level)) Log.WriteLimited("ddc-set", "Helligkeit setzen: Monitor antwortet nicht", 600);
                 }
                 catch { }
             }
-        }
-    }
-
-    public static void Dispose()
-    {
-        lock (Gate)
-        {
-            if (_monitors != null) DestroyPhysicalMonitors((uint)_monitors.Length, _monitors);
-            _monitors = null;
         }
     }
 }

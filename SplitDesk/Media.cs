@@ -39,8 +39,7 @@ internal static class Media
             if (key != _coverKey)
             {
                 _coverKey = key;
-                _cover?.Dispose();
-                _cover = null;
+                _cover = null; // nicht freigeben – ein offenes Flyout zeichnet das alte Cover evtl. noch
                 try
                 {
                     if (props.Thumbnail != null)

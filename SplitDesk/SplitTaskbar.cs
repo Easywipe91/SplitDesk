@@ -177,7 +177,7 @@ internal sealed class SplitTaskbar : Form
         if (Math.Abs(s - _s) > 0.01f)
         {
             _s = s;
-            foreach (var g in _groups) { g.Icon?.Dispose(); g.Icon = null; g.IconTried = false; }
+            foreach (var g in _groups) { g.Icon = null; g.IconTried = false; }
         }
         _clockFont.Dispose();
         _glyphFont.Dispose();
@@ -185,6 +185,16 @@ internal sealed class SplitTaskbar : Form
         _glyphFont = new Font(_glyphFamily, MathF.Round(16f * _s), GraphicsUnit.Pixel);
         Relayout();
         Invalidate();
+    }
+
+    private int _updatePercent = -1;
+
+    /// <summary>Fortschritt eines Update-Downloads am SplitDesk-Symbol (-1 = keiner).</summary>
+    public void SetUpdateProgress(int percent)
+    {
+        if (percent == _updatePercent) return;
+        _updatePercent = percent;
+        Invalidate(_self);
     }
 
     public void ReloadPinsNow()
@@ -388,7 +398,7 @@ internal sealed class SplitTaskbar : Form
         {
             if (!used.Add(pin.Key)) continue;
             var g = Take(pin.Key);
-            if (g.Pin?.IconSource != pin.IconSource) { g.Icon?.Dispose(); g.Icon = null; g.IconTried = false; }
+            if (g.Pin?.IconSource != pin.IconSource) { g.Icon = null; g.IconTried = false; }
             g.Pin = pin;
             g.Name = pin.Name;
             result.Add(g);
@@ -400,7 +410,7 @@ internal sealed class SplitTaskbar : Form
         foreach (var key in _runOrder)
         {
             var g = Take(key);
-            if (g.Pin != null) { g.Pin = null; g.Name = ""; g.Icon?.Dispose(); g.Icon = null; g.IconTried = false; }
+            if (g.Pin != null) { g.Pin = null; g.Name = ""; g.Icon = null; g.IconTried = false; }
             result.Add(g);
         }
 
@@ -437,8 +447,8 @@ internal sealed class SplitTaskbar : Form
             if (g.Icon == null && (!g.IconTried || DateTime.UtcNow >= g.IconRetryAt)) LoadIcon(g);
         }
 
-        foreach (var og in old.Values)
-            if (!result.Contains(og)) og.Icon?.Dispose();
+        // Symbole hier bewusst nicht freigeben: ein offenes Kontextmenü oder Vorschaubild kann sie noch
+        // zeichnen (führte sonst zum Absturz). Den Speicher räumt .NET selbst auf.
         _groups = result;
 
         foreach (var h in _winInfo.Keys.Where(k => !Native.IsWindow(k)).ToList()) _winInfo.Remove(h);
@@ -635,7 +645,9 @@ internal sealed class SplitTaskbar : Form
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.TextContrast = 2; // kräftigere, schärfere Kanten (Standard 4)
             Txt.Begin(g);
-            Draw(g);
+            // Ein Zeichenfehler darf nicht das ganze Programm beenden
+            try { Draw(g); }
+            catch (Exception ex) { Log.WriteLimited("paint-bar", "Taskleiste zeichnen: " + ex); }
             pending = Txt.Take(g);
         }
         Txt.Flush(_buffer, pending);
@@ -808,6 +820,14 @@ internal sealed class SplitTaskbar : Form
             int isz = R(16);
             _selfIcon ??= AppIcon.AsBitmap(isz >= 24 ? 32 : 16);
             g.DrawImage(_selfIcon, new Rectangle(_self.X + (_self.Width - isz) / 2, _self.Y + (_self.Height - isz) / 2, isz, isz));
+            if (_updatePercent >= 0)
+            {
+                // Update wird geladen: kleiner Balken unter dem Symbol
+                int ih = Math.Max(2, R(3));
+                var track = new RectangleF(_self.X + R(4), _self.Bottom - ih - R(1), _self.Width - R(8), ih);
+                Fx.FillRound(g, Color.FromArgb(70, 255, 255, 255), track, ih / 2f);
+                Fx.FillRound(g, _accent, track with { Width = Math.Max(ih, track.Width * _updatePercent / 100f) }, ih / 2f);
+            }
         }
         if (!_drivesBtn.IsEmpty)
         {

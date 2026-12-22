@@ -72,6 +72,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _fastStart = new();
     private readonly ToolTip _tip = new();
     private readonly Button _checkUpdate = new();
+    private readonly ThinBar _updateBar = new() { Visible = false };
     private readonly Label _updateStatus = new();
     private readonly Label _status = new();
 
@@ -136,6 +137,7 @@ internal sealed class SettingsForm : Form
         _updateStatus.ForeColor = SystemColors.GrayText;
         _updateStatus.Text = $"Version {Updater.Current.ToString(3)}";
         Place(this, _updateStatus, 14, 484);
+        Place(this, _updateBar, 290, 489, 178, 6);
         _status.AutoSize = true;
         _status.Text = L.T("Läuft", "Running");
         Place(this, _status, 14, 508);
@@ -584,7 +586,9 @@ internal sealed class SettingsForm : Form
         {
             if (_loading) return;
             Autostart.Set(_autostart.Checked);
+            _cfg().FastStart = Autostart.FastStart; // sonst schreibt das nächste Speichern den alten Stand zurück
             _loading = true;
+            _autostart.Checked = Autostart.IsEnabled; // Admin-Abfrage abgelehnt → bleibt eingeschaltet
             _fastStart.Checked = Autostart.FastStart;
             _fastStart.Enabled = _autostart.Checked;
             _loading = false;
@@ -887,8 +891,10 @@ internal sealed class SettingsForm : Form
         UpdateGameControls();
     }
 
-    public void SetUpdateStatus(string text, bool busy = false)
+    public void SetUpdateStatus(string text, bool busy = false, int percent = -1)
     {
+        _updateBar.Percent = percent;
+        _updateBar.Visible = percent >= 0;
         _updateStatus.Text = text;
         _checkUpdate.Enabled = !busy;
     }

@@ -67,6 +67,9 @@ internal sealed class TrayHost : IDisposable
             }
             _area = new NotificationArea(NotificationArea.DEFAULT_PINNED, new TrayService(), new ExplorerTrayService());
             _area.Initialize();
+            // Abzeichen (z. B. Discord) und Fortschritt (Downloads) empfangen – muss bereit sein, BEVOR die
+            // Programme gleich neu angefragt werden
+            Badges.Attach();
             if (elevated) AllowTrayMessages();
             if (_area.IsFailed)
             {
@@ -75,7 +78,6 @@ internal sealed class TrayHost : IDisposable
             }
             _area.TrayIcons.CollectionChanged += OnCollectionChanged;
             foreach (var icon in _area.TrayIcons) Subscribe(icon);
-            Badges.Attach(); // Abzeichen (z. B. Discord) und Fortschritt (Downloads) empfangen
             Changed?.Invoke();
         }
         catch

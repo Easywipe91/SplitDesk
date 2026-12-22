@@ -82,7 +82,9 @@ internal abstract class AcrylicPopup : Form
             g.TextContrast = 2; // kräftigere, schärfere Kanten (Standard 4)
             Fx.DrawRound(g, Color.FromArgb(36, 255, 255, 255), new RectangleF(0.5f, 0.5f, size.Width - 1, size.Height - 1), R(8));
             Txt.Begin(g);
-            PaintContent(g);
+            // Ein Zeichenfehler darf nicht das ganze Programm beenden
+            try { PaintContent(g); }
+            catch (Exception ex) { Log.WriteLimited("paint-" + GetType().Name, $"{GetType().Name} zeichnen: {ex}"); }
             pending = Txt.Take(g);
         }
         Txt.Flush(_buffer, pending);

@@ -1,8 +1,29 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
+
 namespace SplitDesk;
 
 internal static class Program
 {
     public const string ExitSignalName = "SplitDesk_Exit";
+    private const string MutexName = "SplitDesk_SingleInstance";
+
+    // Läuft SplitDesk mit Adminrechten (schneller Start), dürfte ein normal gestarteter Prozess desselben
+    // Benutzers (Doppelklick, Installer) sonst nicht auf diese Objekte zugreifen – daher ausdrücklich erlauben.
+
+    private static Mutex CreateMutex(bool owned, out bool isNew)
+    {
+        var sec = new MutexSecurity();
+        sec.AddAccessRule(new MutexAccessRule(WindowsIdentity.GetCurrent().User!, MutexRights.FullControl, AccessControlType.Allow));
+        return MutexAcl.Create(owned, MutexName, out isNew, sec);
+    }
+
+    public static EventWaitHandle CreateSignal(string name)
+    {
+        var sec = new EventWaitHandleSecurity();
+        sec.AddAccessRule(new EventWaitHandleAccessRule(WindowsIdentity.GetCurrent().User!, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+        return EventWaitHandleAcl.Create(false, EventResetMode.AutoReset, name, out _, sec);
+    }
 
     private static void Uninstall()
     {
@@ -22,9 +43,9 @@ internal static class Program
     {
         try
         {
-            using (var exit = new EventWaitHandle(false, EventResetMode.AutoReset, ExitSignalName))
+            using (var exit = CreateSignal(ExitSignalName))
                 exit.Set();
-            using var m = new Mutex(false, "SplitDesk_SingleInstance");
+            using var m = CreateMutex(false, out _);
             try { if (m.WaitOne(10000)) m.ReleaseMutex(); }
             catch (AbandonedMutexException) { }
         }
@@ -88,8 +109,8 @@ internal static class Program
             ?.Split('=', 2)[1];
         bool waitForOld = updated || recovered || rolledBack != null;
 
-        using var mutex = new Mutex(true, "SplitDesk_SingleInstance", out bool isNew);
-        using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "SplitDesk_ShowSettings");
+        using var mutex = CreateMutex(true, out bool isNew);
+        using var showSignal = CreateSignal("SplitDesk_ShowSettings");
         if (!isNew && waitForOld)
         {
             // Nach Update/Neustart: warten, bis sich die vorherige Instanz beendet hat

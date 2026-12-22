@@ -160,40 +160,44 @@ internal sealed class AppConfig
     public bool IsIgnored(string exe) =>
         exe.Length > 0 && IgnoreMaximize.Any(g => Normalize(g) == Normalize(exe));
 
+    private static string BackupDir => Path.Combine(Dir, "backup");
+    private const int BackupDays = 7;
+
     public static AppConfig Load()
     {
-        try
+        bool damaged = false;
+        if (File.Exists(FilePath))
         {
-            if (File.Exists(FilePath))
+            // Datei kurz gesperrt (Virenscanner, zweiter Prozess)? Ein paar Mal versuchen.
+            for (int attempt = 0; attempt < 5; attempt++)
             {
-                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), JsonOpts);
-                if (cfg != null)
+                try
                 {
-                    cfg.LastPlaces = new Dictionary<string, string>(cfg.LastPlaces ?? new(), StringComparer.OrdinalIgnoreCase);
-                    if (cfg.ConfigVersion is >= 2 and < 3)
-                    {
-                        // v0.5: Taskleiste standardmäßig auf beiden Hälften
-                        cfg.TaskbarSide = "Both";
-                        cfg.ConfigVersion = 3;
-                        cfg.Save();
-                    }
-                    if (cfg.ConfigVersion < 2)
-                    {
-                        // v0.2: Original-Taskleiste und freie Maus als Standard
-                        cfg.HideWindowsTaskbar = false;
-                        cfg.ClipCursorInGames = false;
-                        cfg.TaskbarSide = "Both";
-                        cfg.ConfigVersion = 3;
-                        cfg.Save();
-                    }
-                    return cfg;
+                    if (Read(FilePath) is { } cfg) return cfg;
+                    damaged = true;
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Thread.Sleep(100);
+                }
+                catch
+                {
+                    damaged = true;
+                    break;
                 }
             }
-        }
-        catch
-        {
-            // Kaputte Datei sichern statt überschreiben
-            try { File.Copy(FilePath, FilePath + ".kaputt", true); } catch { }
+            // Kaputte Datei aufheben statt überschreiben
+            if (damaged) try { File.Copy(FilePath, FilePath + ".kaputt", true); } catch { }
+
+            if (LoadBackup() is { } saved)
+            {
+                Log.Write("Einstellungen nicht lesbar – letzte Sicherung wiederhergestellt");
+                if (damaged) saved.Save();
+                return saved;
+            }
+            // Nur gesperrt, nicht kaputt: mit Standardwerten laufen, aber die Datei nicht überschreiben
+            if (!damaged) return new AppConfig { ConfigVersion = 3 };
         }
 
         var fresh = new AppConfig { ConfigVersion = 3 };
@@ -201,14 +205,85 @@ internal sealed class AppConfig
         return fresh;
     }
 
+    private static AppConfig? Read(string path)
+    {
+        var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), JsonOpts);
+        if (cfg == null) return null;
+        cfg.LastPlaces = new Dictionary<string, string>(cfg.LastPlaces ?? new(), StringComparer.OrdinalIgnoreCase);
+        if (cfg.ConfigVersion < 3)
+        {
+            // v0.2: Original-Taskleiste und freie Maus als Standard
+            if (cfg.ConfigVersion < 2) cfg.HideWindowsTaskbar = cfg.ClipCursorInGames = false;
+            // v0.5: Taskleiste standardmäßig auf beiden Hälften
+            cfg.TaskbarSide = "Both";
+            cfg.ConfigVersion = 3;
+            cfg.Save();
+        }
+        return cfg;
+    }
+
+    /// <summary>Neueste lesbare Sicherung (oder null).</summary>
+    private static AppConfig? LoadBackup()
+    {
+        try
+        {
+            if (!Directory.Exists(BackupDir)) return null;
+            foreach (var f in Directory.GetFiles(BackupDir, "config-*.json").OrderByDescending(f => f, StringComparer.Ordinal))
+            {
+                try { if (Read(f) is { } cfg) return cfg; } catch { }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>Tägliche Sicherung der Einstellungen (beim Programmstart); die letzten sieben bleiben erhalten.</summary>
+    public void Backup()
+    {
+        try
+        {
+            Directory.CreateDirectory(BackupDir);
+            WriteSafely(Path.Combine(BackupDir, $"config-{DateTime.Now:yyyy-MM-dd}.json"));
+            foreach (var f in Directory.GetFiles(BackupDir, "config-*.json")
+                         .OrderByDescending(f => f, StringComparer.Ordinal).Skip(BackupDays))
+                File.Delete(f);
+        }
+        catch (Exception ex) { Log.Write("Sicherung der Einstellungen: " + ex.Message); }
+    }
+
+    private static readonly object SaveLock = new();
+
     public void Save()
     {
         try
         {
             Directory.CreateDirectory(Dir);
-            SaveTo(FilePath);
+            WriteSafely(FilePath);
         }
-        catch { /* best effort */ }
+        catch (Exception ex) { Log.WriteLimited("config-save", "Einstellungen speichern: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Erst vollständig in eine Hilfsdatei schreiben, dann austauschen – ein Absturz oder Stromausfall
+    /// mittendrin kann die Einstellungen so nicht zerstören.
+    /// </summary>
+    private void WriteSafely(string path)
+    {
+        lock (SaveLock)
+        {
+            var tmp = path + ".tmp";
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(fs, this, JsonOpts);
+                fs.Flush(flushToDisk: true);
+            }
+            try { File.Move(tmp, path, overwrite: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(50); // Zieldatei kurz gesperrt (z. B. Virenscanner) – einmal wiederholen
+                File.Move(tmp, path, overwrite: true);
+            }
+        }
     }
 
     /// <summary>Als Datei sichern (Export). Wirft bei Fehlern.</summary>
@@ -234,6 +309,7 @@ internal sealed class AppConfig
             var cfg = JsonSerializer.Deserialize<AppConfig>(text, JsonOpts);
             if (cfg == null) return null;
             cfg.ConfigVersion = Math.Max(cfg.ConfigVersion, 3);
+            cfg.LastPlaces = new Dictionary<string, string>(cfg.LastPlaces ?? new(), StringComparer.OrdinalIgnoreCase);
             return cfg;
         }
         catch

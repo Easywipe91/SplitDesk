@@ -122,7 +122,7 @@ internal static class Updater
     public static string WhatsNewFile => Path.Combine(AppConfig.Dir, "whatsnew.txt");
 
     /// <summary>Lädt die neue .exe neben die laufende (SplitDesk.new.exe).</summary>
-    public static async Task<string?> DownloadAsync(Release release)
+    public static async Task<string?> DownloadAsync(Release release, Action<int>? progress = null)
     {
         var target = Path.Combine(Path.GetDirectoryName(ExePath)!, "SplitDesk.new.exe");
         try
@@ -131,8 +131,25 @@ internal static class Updater
             req.Headers.UserAgent.ParseAdd("SplitDesk-Updater");
             using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             resp.EnsureSuccessStatusCode();
+            long total = resp.Content.Headers.ContentLength ?? 0, done = 0;
+            using (var stall = new CancellationTokenSource())
+            await using (var src = await resp.Content.ReadAsStreamAsync())
             await using (var file = File.Create(target))
-                await resp.Content.CopyToAsync(file);
+            {
+                var buffer = new byte[128 * 1024];
+                int last = -1;
+                while (true)
+                {
+                    stall.CancelAfter(TimeSpan.FromSeconds(30)); // 30 s ohne Daten → abbrechen statt ewig hängen
+                    int n = await src.ReadAsync(buffer, stall.Token);
+                    if (n == 0) break;
+                    await file.WriteAsync(buffer.AsMemory(0, n));
+                    done += n;
+                    int percent = total > 0 ? (int)(done * 100 / total) : 0;
+                    if (percent != last) progress?.Invoke(last = percent);
+                }
+            }
+            if (total > 0 && done != total) throw new InvalidDataException("Download unvollständig");
 
             // Plausibilitätsprüfung: Windows-Programm ("MZ") und nicht winzig
             var info = new FileInfo(target);

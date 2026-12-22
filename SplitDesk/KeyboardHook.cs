@@ -60,6 +60,7 @@ internal sealed class KeyboardHook : IDisposable
     public Func<bool>? WinAlone { get; set; }
 
     private bool _winHeld, _winAlone;
+    private uint _winTime; // letzter Win-Tastendruck
 
     public KeyboardHook()
     {
@@ -113,7 +114,14 @@ internal sealed class KeyboardHook : IDisposable
                     {
                         if (isWin)
                         {
-                            if (!_winHeld) { _winHeld = true; _winAlone = true; }
+                            // Das Loslassen kann verloren gehen (Win+L: Sperrbildschirm). Beim Halten wiederholt Windows
+                            // die Taste mehrmals pro Sekunde – liegt mehr Zeit dazwischen, ist es ein neuer Druck.
+                            if (!_winHeld || !Down((int)kk.vkCode) || unchecked(kk.time - _winTime) > 1500)
+                            {
+                                _winHeld = true;
+                                _winAlone = true;
+                            }
+                            _winTime = kk.time;
                         }
                         else if (_winHeld) _winAlone = false; // Win+E usw. bleibt bei Windows
                     }

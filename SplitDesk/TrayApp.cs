@@ -21,7 +21,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _tray;
     private SettingsForm? _settings;
     private readonly RegisteredWaitHandle? _showWait;
-    private readonly EventWaitHandle _exitSignal = new(false, EventResetMode.AutoReset, Program.ExitSignalName);
+    private readonly EventWaitHandle _exitSignal = Program.CreateSignal(Program.ExitSignalName);
     private readonly RegisteredWaitHandle? _exitWait;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly List<int> _registeredHotkeys = new();
@@ -36,6 +36,7 @@ internal sealed class TrayApp : ApplicationContext
     private DateTime _noSnapshotUntil = DateTime.MinValue;
     private DateTime _lastSnapshot = DateTime.MinValue;
     private bool _updating;
+    private int _updatePercent = -1;
     private string _updateText = $"Version {Updater.Current.ToString(3)}";
 
     private readonly System.Windows.Forms.Timer _healthTimer = new() { Interval = 30_000 };
@@ -45,6 +46,7 @@ internal sealed class TrayApp : ApplicationContext
         bool recovered = false, string? rolledBack = null)
     {
         _cfg = AppConfig.Load();
+        _cfg.Backup(); // tägliche Sicherung
 
         _bar = new SplitTaskbar(() => _cfg, _trayHost);
         _bar2 = new SplitTaskbar(() => _cfg, _trayHost);
@@ -256,10 +258,13 @@ internal sealed class TrayApp : ApplicationContext
         form.Show();
     }
 
-    private void SetUpdateText(string text, bool busy = false)
+    /// <summary>percent: Fortschritt des Downloads (-1 = keiner) – Balken in den Einstellungen und am SplitDesk-Symbol.</summary>
+    private void SetUpdateText(string text, bool busy = false, int percent = -1)
     {
         _updateText = text;
-        _settings?.SetUpdateStatus(text, busy);
+        _updatePercent = percent;
+        _settings?.SetUpdateStatus(text, busy, percent);
+        foreach (var bar in Bars) bar.SetUpdateProgress(percent);
     }
 
     private async Task CheckForUpdates(bool manual)
@@ -288,7 +293,10 @@ internal sealed class TrayApp : ApplicationContext
             }
 
             SetUpdateText(L.T($"Lade Version {release.Version.ToString(3)} …", $"Downloading version {release.Version.ToString(3)} …"), busy: true);
-            var file = await Updater.DownloadAsync(release);
+            var file = await Updater.DownloadAsync(release, percent =>
+            {
+                SetUpdateText(L.T($"Lade Version {release.Version.ToString(3)} … {percent} %", $"Downloading version {release.Version.ToString(3)} … {percent} %"), busy: true, percent);
+            });
             if (file == null)
             {
                 SetUpdateText(L.T($"Download von {release.Version.ToString(3)} fehlgeschlagen", $"Download of {release.Version.ToString(3)} failed"));
@@ -338,6 +346,9 @@ internal sealed class TrayApp : ApplicationContext
             _settings.ReportRequested += CreateReport;
             _settings.ImportRequested += loaded =>
             {
+                // beschreiben den Zustand dieses PCs, nicht die gesicherten Einstellungen
+                loaded.FastStart = _cfg.FastStart;
+                loaded.WindowsSnapBefore = _cfg.WindowsSnapBefore;
                 _cfg = loaded;
                 _cfg.Save();
                 ApplyNewLayout();
@@ -356,7 +367,7 @@ internal sealed class TrayApp : ApplicationContext
         if (!_settings.Visible)
         {
             _settings.LoadFromConfig();
-            _settings.SetUpdateStatus(_updateText, _updating);
+            _settings.SetUpdateStatus(_updateText, _updating, _updatePercent);
             UpdateStatus();
             _settings.Show();
             // Mittig auf der Hälfte, auf der die Maus gerade ist
@@ -570,6 +581,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private void OnDisplayChanged(object? sender, EventArgs e)
     {
+        Brightness.ReconnectSoon();
         _bar.BeginInvoke(new Action(() =>
         {
             _noSnapshotUntil = DateTime.UtcNow.AddSeconds(10);
@@ -589,6 +601,7 @@ internal sealed class TrayApp : ApplicationContext
             }
             else if (e.Mode == PowerModes.Resume)
             {
+                Brightness.ReconnectSoon();
                 _noSnapshotUntil = DateTime.UtcNow.AddSeconds(15);
                 _ = RestoreLayoutSoon(3000, 4000);
             }

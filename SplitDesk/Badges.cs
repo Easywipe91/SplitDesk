@@ -34,6 +34,7 @@ internal static class Badges
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string? title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SetProp(IntPtr hwnd, string name, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr RemoveProp(IntPtr hwnd, string name);
+    [DllImport("user32.dll")] private static extern bool SendNotifyMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] private static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint msg, uint action, IntPtr info);
 
@@ -55,6 +56,11 @@ internal static class Badges
                     ChangeWindowMessageFilterEx(_sink.Handle, (uint)m, 1 /* MSGFLT_ALLOW */, IntPtr.Zero);
             SetProp(tray, "TaskbandHWND", _sink.Handle);
             _tray = tray;
+            // Wie Explorer nach dem Anlegen eines Knopfs: Programme melden Abzeichen/Fortschritt daraufhin neu
+            uint created = Native.RegisterWindowMessage("TaskbarButtonCreated");
+            if (created != 0)
+                foreach (var h in Win.AppWindows())
+                    if (!Win.IsOwnProcess(h)) SendNotifyMessage(h, created, IntPtr.Zero, IntPtr.Zero);
         }
         catch (Exception ex) { Log.Write("Abzeichen/Fortschritt: " + ex.Message); }
     }
