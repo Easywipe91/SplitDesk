@@ -165,7 +165,8 @@ internal sealed class TrayApp : ApplicationContext
 
         // Win-Taste allein → eigenes Startmenü auf der Hälfte mit der Maus.
         // Läuft im Tastatur-Thread: nur unveränderliche Daten lesen, die Arbeit macht der UI-Thread.
-        _keys!.WinAlone = () =>
+        _keys!.WinDown = _games.FreeCursorNow; // im Spiel gefangene Maus sofort freigeben
+        _keys.WinAlone = () =>
         {
             var cfg = _cfg;
             var lay = _layout;
@@ -181,6 +182,7 @@ internal sealed class TrayApp : ApplicationContext
                     var bar = left ? _bar : _bar2;
                     foreach (var other in Bars) if (other != bar) other.CloseStart();
                     if (bar.Visible) bar.ToggleStart();
+                    _games.RefreshForeground();
                 }));
             }
             catch { return false; }

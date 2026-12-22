@@ -59,6 +59,9 @@ internal sealed class KeyboardHook : IDisposable
     /// <summary>Win-Taste allein gedrückt und losgelassen. true = erledigt (eigenes Startmenü), Windows öffnet seins nicht.</summary>
     public Func<bool>? WinAlone { get; set; }
 
+    /// <summary>Win-Taste gerade heruntergedrückt (noch offen, ob allein oder als Kombination).</summary>
+    public Action? WinDown { get; set; }
+
     private bool _winHeld, _winAlone;
     private uint _winTime; // letzter Win-Tastendruck
 
@@ -120,6 +123,7 @@ internal sealed class KeyboardHook : IDisposable
                             {
                                 _winHeld = true;
                                 _winAlone = true;
+                                WinDown?.Invoke();
                             }
                             _winTime = kk.time;
                         }

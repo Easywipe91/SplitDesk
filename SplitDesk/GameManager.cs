@@ -203,7 +203,8 @@ internal sealed class GameManager : IDisposable
         // Nur fangen, solange die Maus über dem Spiel ist. Hat man sie bewusst herausbewegt (Win-Taste,
         // Alt+Tab, Startmenü …), bleibt sie frei – auch wenn das Spiel kurz wieder vorne ist –, bis sie
         // wieder über das Spiel fährt. So lassen sich Taskleiste und andere Hälfte anklicken.
-        if (gameFg && ClipEnabled && _cfg().ClipCursorInGames && zone.Contains(Cursor.Position))
+        if (gameFg && ClipEnabled && _cfg().ClipCursorInGames && zone.Contains(Cursor.Position)
+            && Environment.TickCount64 >= Volatile.Read(ref _freeUntil))
         {
             // Nur setzen, wenn das Spiel nicht schon selbst enger begrenzt
             Native.GetClipCursor(out var current);
@@ -220,6 +221,45 @@ internal sealed class GameManager : IDisposable
             Native.ClipCursorNone(IntPtr.Zero);
             _clipActive = false;
         }
+    }
+
+    /// <summary>Vordergrund sofort neu prüfen (eigene Fenster wie das Startmenü meldet der Windows-Hook nicht).</summary>
+    public void RefreshForeground() => UpdateForeground();
+
+    private const int FreeMs = 1500;
+    private long _freeUntil;  // bis dahin die Maus nicht wieder einfangen
+    private int _freeing;
+
+    /// <summary>
+    /// Win-Taste im Spiel: Maus sofort freigeben, statt auf den nächsten Takt oder das Spiel zu warten.
+    /// Läuft im Tastatur-Thread – nur kurze, threadsichere Aufrufe.
+    /// </summary>
+    public void FreeCursorNow()
+    {
+        if (Volatile.Read(ref _gamePid) == 0) return; // kein Spiel vorne
+        bool ours = _cfg().ClipCursorInGames;
+        Volatile.Write(ref _freeUntil, Environment.TickCount64 + FreeMs);
+        if (ours) Native.ClipCursorNone(IntPtr.Zero);
+        if (Interlocked.Exchange(ref _freeing, 1) != 0) return;
+
+        // Manche Spiele fangen die Maus gleich wieder ein, bis sie den Wechsel bemerkt haben – kurz nachfassen
+        var game = Native.GetForegroundWindow();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                bool left = false; // Spiel ist nicht mehr vorne
+                while (Environment.TickCount64 < Volatile.Read(ref _freeUntil))
+                {
+                    if (Native.GetForegroundWindow() != game) left = true;
+                    else if (left) break; // zurück im Spiel – ab jetzt gehört ihm die Maus wieder
+                    // Fängt nur das Spiel selbst die Maus, erst eingreifen, wenn es nicht mehr vorne ist
+                    if (ours || left) Native.ClipCursorNone(IntPtr.Zero);
+                    await Task.Delay(25);
+                }
+            }
+            finally { Interlocked.Exchange(ref _freeing, 0); }
+        });
     }
 
     public void ReleaseCursor()
