@@ -292,9 +292,11 @@ internal static class SmokeTest
 
     private static void Quit()
     {
+        int crashes = Regex.Matches(LogText(), "unerwartet beendet").Count;
         Launch(_exe, "--quit").WaitForExit(15000);
         Check("Sauber beendet", Until(() => Mains().Count == 0, 10));
-        Check("Kein Neustart durch den Wächter", !Until(() => Mains().Count > 0, 4));
+        Thread.Sleep(4000);
+        Check("Kein Neustart durch den Wächter", Mains().Count == 0 && Regex.Matches(LogText(), "unerwartet beendet").Count == crashes);
         Check("Windows-Taskleiste wieder da", !_explorerSeen || Until(ExplorerBarVisible, 5));
     }
 
@@ -410,7 +412,8 @@ internal static class SmokeTest
     {
         var list = new List<Process>();
         foreach (var p in Process.GetProcessesByName("SplitDesk"))
-            if (!U.CommandLine(p).Contains("--watchdog")) list.Add(p);
+            // leere Befehlszeile = Prozess beendet sich gerade (z. B. der Wächter)
+            if (U.CommandLine(p) is { Length: > 0 } c && !c.Contains("--watchdog")) list.Add(p);
         return list;
     }
 
