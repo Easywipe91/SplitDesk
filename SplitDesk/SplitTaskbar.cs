@@ -333,6 +333,7 @@ internal sealed class SplitTaskbar : Form
     {
         if (_dragging) return;
         _refreshTimer.Stop();
+        if (IsDisposed || Disposing) return; // beim Beenden kann der Timer noch einmal nachlaufen
         try { Perf.Run("Taskleiste aktualisieren", RefreshWindowsCore); }
         catch (Exception ex) { Log.WriteLimited("refresh", "RefreshWindows: " + ex); }
     }
