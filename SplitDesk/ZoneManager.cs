@@ -253,6 +253,32 @@ internal sealed class ZoneManager : IDisposable
         return OverlayExes.Contains(Win.ExeName(h));
     }
 
+    /// <summary>
+    /// Läuft vorne ein Vollbild auf einer Hälfte und liegt auf der anderen kein Fenster?
+    /// Dann diese leere Hälfte (sonst null). Minimierte Fenster zählen nicht.
+    /// </summary>
+    public Rectangle? EmptyHalfBesideFullscreen()
+    {
+        foreach (var (h, left) in _halfFull)
+        {
+            if (_fullFix.ContainsKey(h) || !Native.IsWindowVisible(h) || Native.IsIconic(h) || !IsHalfFullscreen(h)) continue;
+
+            // Anderes Programm vorne (z. B. über dem Video)? Dann wird gerade gearbeitet.
+            var fg = Native.GetForegroundWindow();
+            if (fg != h && fg != IntPtr.Zero && Win.IsAppWindow(fg, includeOwn: true)) return null;
+
+            var other = left ? _layout().RightZone : _layout().LeftZone;
+            foreach (var w in Win.AppWindows())
+            {
+                if (w == h || !Native.IsWindow(w) || Native.IsIconic(w)) continue;
+                var part = Rectangle.Intersect(Win.VisibleRect(w), other);
+                if (part.Width > 8 && part.Height > 8) return null; // unsichtbare Fensterränder ignorieren
+            }
+            return other;
+        }
+        return null;
+    }
+
     /// <summary>Fenster ist gerade "Vollbild auf einer Hälfte" (Leiste dort soll dahinter).</summary>
     public bool IsHalfFullscreen(IntPtr h)
     {

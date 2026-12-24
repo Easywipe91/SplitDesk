@@ -24,6 +24,7 @@ internal static class SmokeTest
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         if (args.Contains("--window")) { Application.Run(new TestWindow(false)); return 0; }
+        if (args.Contains("--video")) { Application.Run(new TestWindow(false, video: true)); return 0; }
         if (args.Contains("--game")) { Application.Run(new TestWindow(true)); return 0; }
         if (Environment.GetEnvironmentVariable("CI") != "true") { Console.WriteLine("Nur für den Build-Server."); return 2; }
 
@@ -40,7 +41,7 @@ internal static class SmokeTest
 
         foreach (var (name, test) in new (string, Action)[]
                  {
-                     ("Start", Start), ("Fenster", Windows), ("Spiel und Maus", Game), ("Menüs", Menus),
+                     ("Start", Start), ("Fenster", Windows), ("Spiel und Maus", Game), ("Video", Video), ("Menüs", Menus),
                      ("Zweiter Start", SecondStart), ("Absturzwächter", Watchdog), ("Beenden", Quit),
                      ("Update", Update), ("Update mit falscher Prüfsumme", BadUpdate), ("Rückfall", Rollback),
                  })
@@ -156,6 +157,74 @@ internal static class SmokeTest
         }
         Kill("testgame");
         Check("Spiel zu: Maus frei", Until(() => U.Clip().Width >= W, 4), U.Clip());
+    }
+
+    private static void Video()
+    {
+        // Alles andere weg, sonst ist die andere Hälfte nicht leer
+        KillWindows();
+        var own = Mains().Select(p => p.Id).ToHashSet();
+        var minimized = new List<IntPtr>();
+        foreach (var w in U.TopWindows())
+            if (U.IsWindowVisible(w) && U.Title(w).Length > 0 && !own.Contains(U.Pid(w)) && U.ClassName(w) is not ("Progman" or "WorkerW" or "Shell_TrayWnd"))
+            {
+                U.ShowWindow(w, 6);
+                minimized.Add(w);
+            }
+
+        var left = new Rectangle(0, 0, W / 2, H);
+        U.SetCursorPos(W / 4, H / 2);
+        var v = OpenWindow("--video", "testvideo.exe", "Testvideo");
+        U.SetCursorPos(W / 4, H / 2);
+        Check("Vollbild bleibt auf der linken Hälfte", Until(() => left.Contains(U.Rect(v)) && U.Rect(v).Width == W / 2, 6), U.Rect(v));
+        Check("Leere Hälfte wird schwarz (samt Leiste)", Until(RightBlack, 6));
+        Check("  Video bleibt sichtbar", !IsBlack(W / 4, H / 3) && U.Foreground() == v);
+        Thread.Sleep(300);
+        Shot("video_schwarz");
+
+        U.SetCursorPos(W * 3 / 4, H / 2);
+        Check("Maus dorthin bewegen: sofort wieder da", Until(() => !RightBlack(), 1));
+        U.SetCursorPos(W / 4, H / 2);
+        Check("Maus zurück: wieder schwarz", Until(RightBlack, 5));
+
+        var t = OpenWindow("--window", "SmokeTest.exe", "Testfenster");
+        U.SetWindowPos(t, IntPtr.Zero, W / 2 + 200, 150, 500, 400, 0x14);
+        U.SetCursorPos(W / 4, H / 2);
+        Check("Fenster auf der anderen Hälfte: nicht schwarz", Until(() => !RightBlack(), 2));
+        Focus(v);
+        U.SetCursorPos(W / 4, H / 2);
+        Thread.Sleep(5000);
+        Check("  bleibt so, auch wenn das Video vorne ist", !RightBlack() && !IsBlack(W / 2 + 400, 300));
+        Shot("video_mit_fenster");
+        U.ShowWindow(t, 6);
+        Focus(v);
+        U.SetCursorPos(W / 4, H / 2);
+        Check("Fenster minimiert: wieder schwarz", Until(RightBlack, 6));
+
+        Kill("testvideo");
+        Check("Video zu: Hälfte wieder da", Until(() => !RightBlack(), 3));
+        KillWindows();
+        foreach (var w in minimized) U.ShowWindow(w, 9);
+        Thread.Sleep(500);
+        OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
+    }
+
+    /// <summary>Rechte Hälfte komplett schwarz? (Stichproben, auch dort, wo die Leiste liegt)</summary>
+    private static bool RightBlack()
+    {
+        using var bmp = new Bitmap(W / 2, H);
+        using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(W / 2, 0, 0, 0, bmp.Size);
+        for (int x = 5; x < bmp.Width; x += 37)
+            for (int y = 5; y < H; y += 11)
+                if ((bmp.GetPixel(x, y).ToArgb() & 0xFFFFFF) != 0) return false;
+        return true;
+    }
+
+    private static bool IsBlack(int x, int y)
+    {
+        using var bmp = new Bitmap(1, 1);
+        using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, bmp.Size);
+        return (bmp.GetPixel(0, 0).ToArgb() & 0xFFFFFF) == 0;
     }
 
     private static void Menus()
@@ -353,7 +422,7 @@ internal static class SmokeTest
             if (p.Id != Environment.ProcessId) try { p.Kill(); p.WaitForExit(5000); } catch { }
     }
 
-    private static void KillWindows() { Kill("SmokeTest"); Kill("testgame"); }
+    private static void KillWindows() { Kill("SmokeTest"); Kill("testgame"); Kill("testvideo"); }
 
     private static void KillAll()
     {
@@ -435,12 +504,19 @@ internal sealed class TestWindow : Form
 {
     private readonly System.Windows.Forms.Timer _t = new() { Interval = 100 };
 
-    public TestWindow(bool game)
+    public TestWindow(bool game, bool video = false)
     {
-        Text = game ? "Testspiel" : "Testfenster";
-        BackColor = game ? Color.DarkRed : Color.SteelBlue;
+        Text = game ? "Testspiel" : video ? "Testvideo" : "Testfenster";
+        BackColor = game ? Color.DarkRed : video ? Color.DarkGreen : Color.SteelBlue;
         StartPosition = FormStartPosition.Manual;
         Bounds = new Rectangle(200, 150, 700, 500);
+        if (video)
+        {
+            // wie ein Browser: erst normales Fenster, dann Vollbild über den ganzen Monitor
+            _t.Interval = 1200;
+            _t.Tick += (_, _) => { _t.Stop(); FormBorderStyle = FormBorderStyle.None; Bounds = Screen.PrimaryScreen!.Bounds; };
+            _t.Start();
+        }
         if (!game) return;
         _t.Tick += (_, _) =>
         {

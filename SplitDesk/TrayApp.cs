@@ -17,6 +17,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly TrayHost _trayHost = new();
     private readonly GameManager _games;
     private int _statsBusy;
+    private readonly Blackout _blackout;
     private readonly ZoneManager _zones;
     private readonly NotifyIcon _tray;
     private SettingsForm? _settings;
@@ -62,6 +63,7 @@ internal sealed class TrayApp : ApplicationContext
         // Spiel im Vordergrund: nur die Leiste auf der Spielhälfte geht hinter das Spiel
         // Spiel/Vollbild im Vordergrund: nur die Leiste auf dessen Hälfte geht dahinter
         _games.CoverCheck = h => _zones.IsHalfFullscreen(h);
+        _blackout = new Blackout(() => _cfg, _zones.EmptyHalfBesideFullscreen);
         _games.GameForegroundChanged += (cover, h) =>
         {
             var wr = cover && h != IntPtr.Zero ? Win.Rect(h) : Rectangle.Empty;
@@ -476,6 +478,8 @@ internal sealed class TrayApp : ApplicationContext
             if (!_cfg.HideWindowsTaskbar && _tickCount % 4 == 0) Perf.Run("Arbeitsbereich prüfen", CheckWorkArea);
             Perf.Run("Spiele prüfen", _games.Tick);
 
+            _blackout.Check(); // Vollbild auf einer Hälfte, andere leer → schwarz
+
             // Spielmodus: Spiel (oder Vollbild) vorne → alles, was nur der Anzeige dient, deutlich seltener
             bool game = _games.IsGameForeground;
             int slow = game ? 4 : 1;
@@ -809,6 +813,7 @@ internal sealed class TrayApp : ApplicationContext
         try { _healthTimer.Stop(); } catch { }
         try { _showWait?.Unregister(null); } catch { }
         try { _exitWait?.Unregister(null); } catch { }
+        try { _blackout?.Dispose(); } catch { }
         try { _games?.Dispose(); } catch { }
         try { _keys?.Dispose(); } catch { }
         try { _zones?.Dispose(); } catch { }

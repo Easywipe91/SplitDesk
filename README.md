@@ -19,7 +19,7 @@ a German Windows.
 - Each half has **two columns** – windows snap side by side like in Windows
 - **Win+Arrow keys** like with two monitors, **snapping while dragging** at the edges and at the top (pick whole half / column)
 - **Snap Assist**: after snapping into a column the other windows are offered for the free column
-- **Fullscreen** (e.g. YouTube) stays on its own half
+- **Fullscreen** (e.g. YouTube) stays on its own half; if the other half is empty, it turns black
 - **Programs remember their place**: a window opens where it was last docked
 - **Fixed rules**: e.g. Discord always opens on the right (also in a column) – even after a restart
 - **Restore layout** after standby or when the monitor turns off and on again
