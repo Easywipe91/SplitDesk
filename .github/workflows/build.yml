@@ -32,6 +32,13 @@ jobs:
             out/SplitDesk.exe
             out/SplitDesk-Setup.exe
 
+      # Für den Test mit echten Videoplayern (fehlt VLC, wird nur dieser Teil übersprungen)
+      - name: VLC
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 5
+        run: choco install vlc -y --no-progress | Select-Object -Last 5
+
       # Die fertige .exe wirklich starten und bedienen – schlägt das zweimal fehl, gibt es kein Release
       - name: Test
         shell: pwsh

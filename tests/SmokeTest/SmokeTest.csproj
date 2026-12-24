@@ -8,4 +8,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
+  <ItemGroup>
+    <None Update="video.mp4" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

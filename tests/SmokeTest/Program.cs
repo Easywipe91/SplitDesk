@@ -33,6 +33,7 @@ internal static class SmokeTest
         Directory.CreateDirectory(_shots);
         Environment.SetEnvironmentVariable("SPLITDESK_TEST", "1");
 
+        Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", 0);
         U.SetResolution(1920, 1080);
         Thread.Sleep(2000);
         var b = Screen.PrimaryScreen!.Bounds;
@@ -41,7 +42,7 @@ internal static class SmokeTest
 
         foreach (var (name, test) in new (string, Action)[]
                  {
-                     ("Start", Start), ("Fenster", Windows), ("Spiel und Maus", Game), ("Video", Video), ("Menüs", Menus),
+                     ("Start", Start), ("Fenster", Windows), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Videoplayer", Players), ("Menüs", Menus),
                      ("Zweiter Start", SecondStart), ("Absturzwächter", Watchdog), ("Beenden", Quit),
                      ("Update", Update), ("Update mit falscher Prüfsumme", BadUpdate), ("Rückfall", Rollback),
                  })
@@ -56,6 +57,7 @@ internal static class SmokeTest
         Check("Keine Fehler im Log" + string.Concat(bad.Select(l => "\n        " + l.Trim())), bad.Count == 0);
         KillAll();
         File.WriteAllText(Path.Combine(_shots, "log.txt"), log);
+        if (Failed.Count > 0) Console.WriteLine("--- Log\n" + string.Join('\n', log.Split('\n').Where(l => !l.Contains("TEST bar"))));
 
         Console.WriteLine(Failed.Count == 0 ? "\nALLES GUT" : $"\n{Failed.Count} FEHLER:\n  " + string.Join("\n  ", Failed));
         return Failed.Count == 0 ? 0 : 1;
@@ -163,15 +165,7 @@ internal static class SmokeTest
     {
         // Alles andere weg, sonst ist die andere Hälfte nicht leer
         KillWindows();
-        var own = Mains().Select(p => p.Id).ToHashSet();
-        var minimized = new List<IntPtr>();
-        foreach (var w in U.TopWindows())
-            if (U.IsWindowVisible(w) && U.Title(w).Length > 0 && !own.Contains(U.Pid(w)) && U.ClassName(w) is not ("Progman" or "WorkerW" or "Shell_TrayWnd"))
-            {
-                U.ShowWindow(w, 6);
-                minimized.Add(w);
-            }
-
+        var minimized = MinimizeAll();
         var left = new Rectangle(0, 0, W / 2, H);
         U.SetCursorPos(W / 4, H / 2);
         var v = OpenWindow("--video", "testvideo.exe", "Testvideo");
@@ -201,12 +195,175 @@ internal static class SmokeTest
         U.SetCursorPos(W / 4, H / 2);
         Check("Fenster minimiert: wieder schwarz", Until(RightBlack, 6));
 
+        U.PostMessage(v, 0x8001, IntPtr.Zero, IntPtr.Zero); // Vollbild verlassen, Fenster bleibt gleich groß
+        Check("Vollbild verlassen: nicht mehr schwarz", Until(() => !RightBlack(), 3));
+        U.SetCursorPos(W / 4, H / 2);
+        Thread.Sleep(4000);
+        Check("  Fenster mit Titelleiste: bleibt sichtbar", !RightBlack());
+        U.PostMessage(v, 0x8002, IntPtr.Zero, IntPtr.Zero);
+        Check("Wieder Vollbild: wieder schwarz", Until(RightBlack, 8));
+
         Kill("testvideo");
         Check("Video zu: Hälfte wieder da", Until(() => !RightBlack(), 3));
         KillWindows();
         foreach (var w in minimized) U.ShowWindow(w, 9);
         Thread.Sleep(500);
         OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
+    }
+
+    private static List<IntPtr> MinimizeAll()
+    {
+        var own = Mains().Select(p => p.Id).ToHashSet();
+        var minimized = new List<IntPtr>();
+        foreach (var w in U.TopWindows())
+            if (U.IsWindowVisible(w) && U.Title(w).Length > 0 && !own.Contains(U.Pid(w)) && U.ClassName(w) is not ("Progman" or "WorkerW" or "Shell_TrayWnd"))
+            {
+                U.ShowWindow(w, 6);
+                minimized.Add(w);
+            }
+        return minimized;
+    }
+
+    /// <summary>Vollbild in echten Browsern (Firefox so eingestellt, wie es die Anleitung empfiehlt).</summary>
+    private static void Browsers()
+    {
+        KillWindows();
+        var minimized = MinimizeAll();
+        var dir = Path.Combine(Path.GetTempPath(), "sd-browser");
+        Directory.CreateDirectory(dir);
+        var page = Path.Combine(dir, "test.html");
+        File.WriteAllText(page, "<title>Browsertest</title><body style='margin:0;background:#cc0' onkeydown='if(event.key==\"f\")document.fullscreenElement?document.exitFullscreen():d.requestFullscreen()'>" +
+                                "<div id=d style='width:100%;height:80vh;background:#0a0'>Video</div>");
+        var url = new Uri(page).AbsoluteUri;
+        var dock = new Rectangle(0, 0, W / 2, H - BarH);
+
+        foreach (var (name, exe) in new[]
+                 {
+                     ("chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                     ("firefox", @"C:\Program Files\Mozilla Firefox\firefox.exe"),
+                 })
+        {
+            if (!File.Exists(exe)) { Console.WriteLine($"  --     {name} ist nicht installiert"); continue; }
+            var prof = Path.Combine(dir, name + Environment.TickCount64);
+            Directory.CreateDirectory(prof);
+            if (name == "firefox")
+            {
+                File.WriteAllText(Path.Combine(prof, "user.js"), """
+                    user_pref("full-screen-api.ignore-widgets", true);
+                    user_pref("browser.aboutwelcome.enabled", false);
+                    user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
+                    user_pref("browser.shell.checkDefaultBrowser", false);
+                    user_pref("termsofuse.bypassNotification", true);
+                    user_pref("browser.startup.homepage_override.mstone", "ignore");
+                    """);
+                Launch(exe, $"-no-remote -profile \"{prof}\" -new-window {url}");
+            }
+            else Launch(exe, $"--user-data-dir=\"{prof}\" --no-first-run --no-default-browser-check --new-window {url}");
+
+            IntPtr h = IntPtr.Zero;
+            Check($"{name} öffnet", Until(() => (h = U.TopWindows().FirstOrDefault(w => U.IsWindowVisible(w) && U.Title(w).StartsWith("Browsertest"))) != IntPtr.Zero, 40, 250));
+            if (h == IntPtr.Zero) continue;
+            Thread.Sleep(3000);
+            Focus(h);
+            U.Keys(0x11, 0x12, 0x25);
+            Check($"  {name} angedockt", Until(() => Near(U.Visible(h), dock), 5), U.Visible(h));
+            Thread.Sleep(3000);
+            Check("  Video im Fenster: nicht schwarz", !RightBlack());
+
+            U.SetCursorPos(W / 4, H / 2);
+            U.Click(); // Seite aktiv
+            for (int i = 1; i <= 2; i++)
+            {
+                U.SetCursorPos(W / 4, H / 2);
+                U.Keys(0x46);
+                Check($"  Vollbild {i}: andere Hälfte schwarz", Until(RightBlack, 10));
+                Check("  Video bleibt auf seiner Hälfte", U.Visible(h).Right <= W / 2 + 1 && IsGreen(W / 4, 40), U.Visible(h));
+                Check("  Kein Streifen am Rand", IsGreen(3, H / 3) && IsGreen(W / 2 - 4, H / 3));
+                Shot($"{name}_vollbild{i}");
+                U.Keys(0x46);
+                Check($"  Vollbild {i} beendet: nicht mehr schwarz", Until(() => !RightBlack(), 4));
+                Thread.Sleep(4000);
+                Check("  bleibt so", !RightBlack());
+                Check("  Fenster sitzt wieder genau", Near2(U.Visible(h), dock), U.Visible(h));
+            }
+            Shot($"{name}_danach");
+            Kill(name);
+            Thread.Sleep(1500);
+        }
+        foreach (var w in minimized) U.ShowWindow(w, 9);
+        Thread.Sleep(500);
+        OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
+    }
+
+    /// <summary>Echte Videoplayer (soweit auf dem Testrechner vorhanden) und eine Store-App.</summary>
+    private static void Players()
+    {
+        KillWindows();
+        var minimized = MinimizeAll();
+        var video = Path.Combine(AppContext.BaseDirectory, "video.mp4");
+        var dock = new Rectangle(0, 0, W / 2, H - BarH);
+        Microsoft.Win32.Registry.SetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\WindowsMediaPlayer", "GroupPrivacyAcceptance", 1);
+        Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\MediaPlayer\Preferences", "AcceptedPrivacyStatement", 1);
+
+        foreach (var (name, exe, args, title, full) in new (string, string, string, string, byte[])[]
+                 {
+                     ("vlc", @"C:\Program Files\VideoLAN\VLC\vlc.exe", $"--no-qt-privacy-ask --no-qt-updates-notif --no-video-title-show --loop \"{video}\"", "VLC", new byte[] { 0x46 }),
+                     ("wmplayer", @"C:\Program Files\Windows Media Player\wmplayer.exe", $"\"{video}\"", "Windows Media Player", new byte[] { 0x12, 0x0D }),
+                     ("SystemSettings", @"C:\Windows\explorer.exe", "ms-settings:", "Settings", new byte[] { 0x5B, 0x10, 0x0D }),
+                 })
+        {
+            bool store = name == "SystemSettings";
+            if (!File.Exists(exe)) { Console.WriteLine($"  --     {name} ist nicht installiert"); continue; }
+            Launch(exe, args);
+            IntPtr h = IntPtr.Zero;
+            if (!Until(() => (h = U.TopWindows().FirstOrDefault(w => U.IsWindowVisible(w) && U.Title(w).Contains(title) && U.Rect(w).Width > 200)) != IntPtr.Zero, 30, 250))
+            {
+                Console.WriteLine($"  --     {name}: kein Fenster");
+                Shot(name + "_fehlt");
+                Kill(name);
+                continue;
+            }
+            Thread.Sleep(4000);
+            Focus(h);
+            U.Keys(0x11, 0x12, 0x25);
+            Check($"{name} angedockt", Until(() => Near(U.Visible(h), dock), 5), U.Visible(h));
+            Thread.Sleep(2500);
+            Check("  im Fenster: nicht schwarz", !RightBlack());
+            Shot($"{name}_fenster");
+            for (int i = 1; i <= 2; i++)
+            {
+                Focus(h);
+                U.SetCursorPos(W / 4, H / 2);
+                U.Keys(full);
+                Check($"  Vollbild {i}: andere Hälfte schwarz", Until(RightBlack, 10));
+                if (!store) Check("  Video bleibt auf seiner Hälfte", IsGreen(W / 4, H / 2 - 100));
+                Shot($"{name}_vollbild{i}");
+                Console.WriteLine("         " + string.Join(" | ", U.TopWindows().Where(w => U.IsWindowVisible(w) && U.Pid(w) == U.Pid(h)).Select(w => $"{U.ClassName(w)} '{U.Title(w)}' {U.Rect(w)} {U.Styles(w)}")));
+                U.Keys(full);
+                Check($"  Vollbild {i} beendet: nicht mehr schwarz", Until(() => !RightBlack(), 4));
+                Thread.Sleep(3500);
+                Check("  bleibt so", !RightBlack());
+                Check("  Fenster sitzt wieder genau", Near2(U.Visible(h), dock), U.Visible(h));
+                if (!store) Check("  Titelleiste wieder da", U.HasCaption(h));
+            }
+            Shot($"{name}_danach");
+            Kill(name);
+            Thread.Sleep(1500);
+        }
+        foreach (var w in minimized) U.ShowWindow(w, 9);
+        Thread.Sleep(500);
+        OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
+    }
+
+    private static bool Near2(Rectangle a, Rectangle b) =>
+        Math.Abs(a.X - b.X) <= 1 && Math.Abs(a.Y - b.Y) <= 1 && Math.Abs(a.Right - b.Right) <= 1 && Math.Abs(a.Bottom - b.Bottom) <= 1;
+
+    private static bool IsGreen(int x, int y)
+    {
+        using var bmp = new Bitmap(1, 1);
+        using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, bmp.Size);
+        var c = bmp.GetPixel(0, 0);
+        return c.G > 120 && c.R < 60 && c.B < 60;
     }
 
     /// <summary>Rechte Hälfte komplett schwarz? (Stichproben, auch dort, wo die Leiste liegt)</summary>
@@ -216,6 +373,8 @@ internal static class SmokeTest
         using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(W / 2, 0, 0, 0, bmp.Size);
         for (int x = 5; x < bmp.Width; x += 37)
             for (int y = 5; y < H; y += 11)
+                if (x > bmp.Width - 420 && y > H - 260) continue; // Windows-Hinweise unten rechts
+                else
                 if ((bmp.GetPixel(x, y).ToArgb() & 0xFFFFFF) != 0) return false;
         return true;
     }
@@ -507,6 +666,13 @@ internal sealed class TestWindow : Form
 {
     private readonly System.Windows.Forms.Timer _t = new() { Interval = 100 };
 
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x8001) { var b = Bounds; FormBorderStyle = FormBorderStyle.Sizable; Bounds = b; return; }
+        if (m.Msg == 0x8002) { FormBorderStyle = FormBorderStyle.None; Bounds = Screen.PrimaryScreen!.Bounds; return; }
+        base.WndProc(ref m);
+    }
+
     public TestWindow(bool game, bool video = false)
     {
         Text = game ? "Testspiel" : video ? "Testvideo" : "Testfenster";
@@ -607,6 +773,10 @@ internal static class U
     public static void SetCursorPos(Point p) => SetCursorPos(p.X, p.Y);
     public static Rectangle Rect(IntPtr h) { GetWindowRect(h, out var r); return r.R2; }
     public static Rectangle Visible(IntPtr h) => DwmGetWindowAttribute(h, 9, out var r, 16) == 0 ? r.R2 : Rect(h);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetLong(IntPtr h, int i);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    public static bool HasCaption(IntPtr h) => ((long)GetLong(h, -16) & 0xC00000) == 0xC00000;
+    public static string Styles(IntPtr h) => $"{(long)GetLong(h, -16):X}/{(long)GetLong(h, -20):X} Besitzer={GetWindow(h, 4)}";
     public static Rectangle Clip() { GetClipCursor(out var r); return r.R2; }
     public static Point Cursor() { GetCursorPos(out var p); return p; }
     public static int Pid(IntPtr h) { GetWindowThreadProcessId(h, out int p); return p; }

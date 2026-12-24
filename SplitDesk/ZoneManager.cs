@@ -47,6 +47,8 @@ internal sealed class ZoneManager : IDisposable
 
     private readonly HashSet<IntPtr> _zoomed = new();
     private readonly Dictionary<IntPtr, bool> _lastSide = new();       // zuletzt links (true) / rechts
+    private readonly Dictionary<IntPtr, (long style, Rectangle rect)> _lastNormal = new(); // zuletzt mit Titelleiste
+    private readonly HashSet<IntPtr> _borderlessFull = new();         // … davon ohne Titelleiste (Browser, Player)
     private readonly Dictionary<IntPtr, bool> _halfFull = new();       // Vollbild auf Hälfte gezwungen
     private readonly Dictionary<IntPtr, DateTime> _fullFix = new();
     private readonly HashSet<IntPtr> _busy = new();
@@ -154,24 +156,47 @@ internal sealed class ZoneManager : IDisposable
         {
             // Normale Lage merken, damit wir später wissen, auf welche Hälfte das Vollbild gehört
             if (r.Width > 0 && r.Width < lay.Monitor.Width)
+            {
                 _lastSide[h] = Win.Center(r).X < lay.SplitX;
+                if (!noCaption && !Native.IsZoomed(h)) _lastNormal[h] = (Win.Style(h), r);
+            }
             if (!_fullFix.ContainsKey(h) && _halfFull.TryGetValue(h, out var side) && r != FullZone(h, side))
-                _halfFull.Remove(h); // Vollbild verlassen
+                EndFullscreen(h); // Vollbild verlassen
+            else if (!_fullFix.ContainsKey(h) && LeftFullscreen(h)) EndFullscreen(h);
             return false;
         }
 
         if (!_cfg().HalfFullscreen) return false;
-        if (Win.IsOwnProcess(h) || Win.IsShellWindow(h) || (Win.ExStyle(h) & Native.WS_EX_TOOLWINDOW) != 0) return false;
+        if (Win.IsOwnProcess(h) || Win.IsShellWindow(h)) return false;
+        if ((Win.ExStyle(h) & Native.WS_EX_TOOLWINDOW) != 0 && !PlayerExes.Contains(Win.ExeName(h))) return false;
         if (IsOverlay(h)) return false;
         if (_cfg().IsIgnored(Win.ExeName(h))) return false;
         if (_halfFull.ContainsKey(h) && _fullFix.ContainsKey(h)) return true; // Nachkorrektur läuft schon
 
-        bool left = _lastSide.TryGetValue(h, out var l) ? l : Cursor.Position.X < lay.SplitX;
+        bool left = _lastSide.TryGetValue(h, out var l) ? l : SideOfProgram(h) ?? Cursor.Position.X < lay.SplitX;
         Log.Write($"Vollbild auf Hälfte: {Win.ExeName(h)} {Win.ClassName(h)} zoomed={Native.IsZoomed(h)} → {(left ? "links" : "rechts")}");
         _halfFull[h] = left;
+        if (noCaption) _borderlessFull.Add(h); else _borderlessFull.Remove(h);
         _fullFix[h] = DateTime.UtcNow;
         _ = KeepOnHalf(h, left);
         return true;
+    }
+
+    /// <summary>
+    /// Manche Player (Windows Media Player) öffnen für das Vollbild ein neues Fenster. Es gehört auf die Hälfte,
+    /// auf der das eigentliche Programmfenster liegt.
+    /// </summary>
+    private bool? SideOfProgram(IntPtr h)
+    {
+        uint pid = Win.Pid(h);
+        var lay = _layout();
+        foreach (var w in Win.AppWindows())
+        {
+            if (w == h || !Native.IsWindow(w) || Native.IsIconic(w) || Win.Pid(w) != pid) continue;
+            var r = Win.VisibleRect(w);
+            if (r.Width > 100 && r.Width < lay.Monitor.Width) return Win.Center(r).X < lay.SplitX;
+        }
+        return null;
     }
 
     /// <summary>
@@ -180,13 +205,26 @@ internal sealed class ZoneManager : IDisposable
     /// </summary>
     private async Task KeepOnHalf(IntPtr h, bool left)
     {
-        bool retry = false;
+        bool retry = false, fights = false;
         try
         {
-            int stable = 0;
-            for (int i = 0; i < 40 && stable < 6; i++)
+            int stable = 0, captioned = 0;
+            for (int i = 0; i < 60 && stable < 6; i++)
             {
                 if (!Native.IsWindow(h) || !_halfFull.ContainsKey(h)) return;
+                // Beim Umschalten haben Browser kurz noch oder schon wieder eine Titelleiste – erst wenn das so bleibt,
+                // ist das Vollbild wirklich beendet
+                if ((Win.Style(h) & Native.WS_CAPTION) != Native.WS_CAPTION) { _borderlessFull.Add(h); captioned = 0; }
+                else if (_borderlessFull.Contains(h) && ++captioned >= 5)
+                {
+                    EndFullscreen(h);
+                    return;
+                }
+                if (captioned > 0)
+                {
+                    await Task.Delay(50);
+                    continue;
+                }
                 var lay = _layout();
                 var zone = FullZone(h, left); // Hälfte über der Taskleiste (oder volle Höhe)
                 var r = Win.Rect(h);
@@ -202,13 +240,14 @@ internal sealed class ZoneManager : IDisposable
                 }
                 else
                 {
-                    _halfFull.Remove(h); // Vollbild wurde verlassen
+                    EndFullscreen(h); // Vollbild wurde verlassen
                     return;
                 }
                 await Task.Delay(50);
             }
             if (stable < 6)
             {
+                fights = true;
                 var exe = Win.ExeName(h);
                 if (!NeedsFullHeight(exe) && exe.Length > 0 && Native.IsWindow(h) && _halfFull.ContainsKey(h))
                 {
@@ -219,7 +258,11 @@ internal sealed class ZoneManager : IDisposable
                     cfg.Save();
                     retry = true;
                 }
-                else Log.Write($"Vollbild: {exe} wehrt sich gegen die Hälfte");
+                else
+                {
+                    Log.Write($"Vollbild: {exe} wehrt sich gegen die Hälfte ({Win.Rect(h)})");
+                    await TryLater(h, left);
+                }
             }
         }
         finally
@@ -231,7 +274,43 @@ internal sealed class ZoneManager : IDisposable
             _fullFix[h] = DateTime.UtcNow;
             await KeepOnHalf(h, left);
         }
+        else if (!fights)
+        {
+            // Während der Nachkorrektur gemeldete Änderungen wurden übersprungen: liegt es doch noch
+            // über dem ganzen Monitor, von vorne
+            foreach (var ms in new[] { 150, 500, 1000 })
+            {
+                await Task.Delay(ms);
+                if (!Native.IsWindow(h) || _fullFix.ContainsKey(h)) return;
+                if (Win.Rect(h).Contains(_layout().Monitor) && HandleFullscreen(h)) return;
+            }
+        }
     }
+
+    /// <summary>
+    /// Direkt nach dem Programmstart sind Browser oft so beschäftigt, dass sie die neue Größe verwerfen.
+    /// Später noch zweimal je einen einzelnen Versuch (kein Dauerkampf, der flackern würde).
+    /// </summary>
+    private async Task TryLater(IntPtr h, bool left)
+    {
+        foreach (var ms in new[] { 1200, 3000 })
+        {
+            await Task.Delay(ms);
+            if (!Native.IsWindow(h) || !_halfFull.ContainsKey(h) || !Win.Rect(h).Contains(_layout().Monitor)) return;
+            var zone = FullZone(h, left);
+            Native.SetWindowPos(h, IntPtr.Zero, zone.X, zone.Y, zone.Width, zone.Height,
+                Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_FRAMECHANGED);
+            await Task.Delay(400);
+            if (Win.Rect(h) == zone) return;
+        }
+    }
+
+    private static readonly HashSet<string> PlayerExes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "wmplayer.exe", "vlc.exe", "mpc-hc.exe", "mpc-hc64.exe", "mpc-be.exe", "mpc-be64.exe", "mpv.exe", "mpvnet.exe",
+        "potplayer.exe", "potplayermini.exe", "potplayermini64.exe", "kmplayer.exe", "kmplayer64.exe", "smplayer.exe",
+        "microsoft.media.player.exe", "jellyfinmediaplayer.exe", "plex.exe", "kodi.exe",
+    };
 
     private static readonly HashSet<string> OverlayExes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -243,14 +322,78 @@ internal sealed class ZoneManager : IDisposable
     /// Overlays (Xbox Game Bar, Windows-Oberflächen, durchklickbare Einblendungen) decken den Monitor
     /// absichtlich ab – die dürfen nicht auf eine Hälfte verkleinert werden.
     /// </summary>
-    private static bool IsOverlay(IntPtr h)
+    private bool IsOverlay(IntPtr h)
     {
         if (Win.IsCloaked(h)) return true;
         var cls = Win.ClassName(h);
-        if (cls is "Windows.UI.Core.CoreWindow" or "ApplicationFrameWindow") return true;
+        if (cls == "Windows.UI.Core.CoreWindow") return true;
+        // Store-Apps (z. B. der neue Windows Media Player): erlaubt, wenn das Fenster vorher normal groß war.
+        // Die Game Bar und andere Einblendungen decken den Monitor von Anfang an ab.
+        if (cls == "ApplicationFrameWindow") return !_lastSide.ContainsKey(h) || Win.Title(h).Length == 0;
         long ex = Win.ExStyle(h);
         if ((ex & 0x20 /* WS_EX_TRANSPARENT */) != 0) return true;
         return OverlayExes.Contains(Win.ExeName(h));
+    }
+
+    /// <summary>Hat ein randloses Vollbild-Fenster seine Titelleiste zurück? Dann wurde das Vollbild verlassen.</summary>
+    private bool LeftFullscreen(IntPtr h) =>
+        _borderlessFull.Contains(h) && (Win.Style(h) & Native.WS_CAPTION) == Native.WS_CAPTION;
+
+    /// <summary>
+    /// Vollbild beendet: War das Fenster angedockt, wieder genau einpassen – normale Fenster haben unsichtbare
+    /// Ränder, ohne Korrektur bliebe links und rechts ein schmaler Streifen vom Desktop sichtbar.
+    /// </summary>
+    private void EndFullscreen(IntPtr h)
+    {
+        _halfFull.Remove(h);
+        _borderlessFull.Remove(h);
+        Log.Write($"Vollbild beendet: {Win.ExeName(h)} {Win.VisibleRect(h)}");
+        if (_zoneOf.TryGetValue(h, out var zone)) _ = Refit(h, zone);
+        else _ = RestoreFloating(h);
+    }
+
+    /// <summary>Wie <see cref="Refit"/>, für Fenster, die vorher frei auf dem Bildschirm lagen.</summary>
+    private async Task RestoreFloating(IntPtr h)
+    {
+        await Task.Delay(300);
+        if (!Native.IsWindow(h) || Native.IsIconic(h) || Native.IsZoomed(h) || _halfFull.ContainsKey(h)) return;
+        if ((Win.Style(h) & Native.WS_CAPTION) == Native.WS_CAPTION || !RestoreCaption(h)) return;
+        var r = _lastNormal[h].rect;
+        Native.SetWindowPos(h, IntPtr.Zero, r.X, r.Y, r.Width, r.Height,
+            Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER);
+    }
+
+    /// <summary>
+    /// VLC und andere Qt-Programme halten ihr Vollbild für beendet, sobald es auf eine Hälfte verkleinert wird, und
+    /// holen sich die Titelleiste beim echten Verlassen deshalb nicht zurück. Dann stellen wir sie wieder her.
+    /// </summary>
+    private bool RestoreCaption(IntPtr h)
+    {
+        if (!Win.ClassName(h).StartsWith("Qt") || !_lastNormal.TryGetValue(h, out var last)) return false;
+        const long state = 0x10000000 | 0x01000000 | 0x20000000; // sichtbar, maximiert, minimiert: unverändert lassen
+        Native.SetWindowLongPtr(h, Native.GWL_STYLE, (IntPtr)((last.style & ~state) | (Win.Style(h) & state)));
+        Native.SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOZORDER |
+            Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_FRAMECHANGED);
+        Log.Write($"Titelleiste wiederhergestellt: {Win.ExeName(h)}");
+        return true;
+    }
+
+    private async Task Refit(IntPtr h, Rectangle zone)
+    {
+        // Browser und VLC stellen ihre alte Größe teils erst nach und nach wieder her
+        foreach (var ms in new[] { 60, 250, 600, 1000 })
+        {
+            await Task.Delay(ms);
+            if ((Native.GetAsyncKeyState(0x01) & 0x8000) != 0) return; // wird gerade mit der Maus angefasst
+            if (!Native.IsWindow(h) || Native.IsIconic(h) || Native.IsZoomed(h) || _halfFull.ContainsKey(h)) return;
+            if ((Win.Style(h) & Native.WS_CAPTION) != Native.WS_CAPTION && !RestoreCaption(h)) return; // schon wieder Vollbild
+            if (!_zoneOf.TryGetValue(h, out var now) || now != zone) return; // inzwischen anders angeordnet
+            var r = Win.VisibleRect(h);
+            if (Math.Abs(r.X - zone.X) > 60 || Math.Abs(r.Right - zone.Right) > 60 || Math.Abs(r.Y - zone.Y) > 60) return; // selbst verschoben
+            if (r == zone) continue;
+            Win.SnapTo(h, zone);
+            Log.Write($"Einpassen nach Vollbild: {Win.ExeName(h)} {r} → {Win.VisibleRect(h)}");
+        }
     }
 
     /// <summary>
@@ -260,28 +403,89 @@ internal sealed class ZoneManager : IDisposable
     public Rectangle? EmptyHalfBesideFullscreen()
     {
         foreach (var (h, left) in _halfFull)
+            if (!_fullFix.ContainsKey(h) && Native.IsWindowVisible(h) && !Native.IsIconic(h) && IsHalfFullscreen(h))
+                return EmptyHalfBeside(h, left);
+
+        // Firefox mit „full-screen-api.ignore-widgets“: Vollbild bleibt im normalen Fenster
+        var lay = _layout();
+        foreach (var h in Win.AppWindows())
         {
-            if (_fullFix.ContainsKey(h) || !Native.IsWindowVisible(h) || Native.IsIconic(h) || !IsHalfFullscreen(h)) continue;
-
-            // Anderes Programm vorne (z. B. über dem Video)? Dann wird gerade gearbeitet.
-            var fg = Native.GetForegroundWindow();
-            if (fg != h && fg != IntPtr.Zero && Win.IsAppWindow(fg, includeOwn: true)) return null;
-
-            var other = left ? _layout().RightZone : _layout().LeftZone;
-            foreach (var w in Win.AppWindows())
-            {
-                if (w == h || !Native.IsWindow(w) || Native.IsIconic(w)) continue;
-                var part = Rectangle.Intersect(Win.VisibleRect(w), other);
-                if (part.Width > 8 && part.Height > 8) return null; // unsichtbare Fensterränder ignorieren
-            }
-            return other;
+            if (!Native.IsWindow(h) || Native.IsIconic(h) || Win.ClassName(h) != "MozillaWindowClass") continue;
+            var r = Win.VisibleRect(h);
+            bool left = Win.Center(r).X < lay.SplitX;
+            var half = left ? lay.LeftZone : lay.RightZone;
+            if (r.Width < half.Width * 0.9 || r.Height < half.Height * 0.85 || r.Width > half.Width + 16) continue;
+            if (EmptyHalfBeside(h, left) is { } other && IsFullscreenInsideWindow(h, r)) return other;
         }
         return null;
     }
 
+    private Rectangle? EmptyHalfBeside(IntPtr h, bool left)
+    {
+        // Anderes Programm vorne (z. B. über dem Video)? Dann wird gerade gearbeitet.
+        var fg = Native.GetForegroundWindow();
+        // (Das Hauptfenster eines Players, dem das Vollbild-Fenster gehört, zählt nicht als anderes Programm.)
+        if (fg != h && fg != IntPtr.Zero && fg != Native.GetWindow(h, Native.GW_OWNER) && Win.IsAppWindow(fg, includeOwn: true)) return null;
+
+        var other = left ? _layout().RightZone : _layout().LeftZone;
+        foreach (var w in Win.AppWindows())
+        {
+            if (w == h || !Native.IsWindow(w) || Native.IsIconic(w)) continue;
+            var part = Rectangle.Intersect(Win.VisibleRect(w), other);
+            if (part.Width > 8 && part.Height > 8) return null; // unsichtbare Fensterränder ignorieren
+        }
+        return other;
+    }
+
+    private (IntPtr h, long at, bool full, int captionX) _insideFull;
+
+    /// <summary>
+    /// Im Vollbild blendet Firefox Tabs und Leisten aus. Von außen erkennbar daran, dass sich das Fenster oben
+    /// nirgends mehr anfassen und verschieben lässt (WM_NCHITTEST meldet keine Titelleiste mehr).
+    /// </summary>
+    private bool IsFullscreenInsideWindow(IntPtr h, Rectangle r)
+    {
+        long now = Environment.TickCount64;
+        bool same = _insideFull.h == h;
+        if (same && now - _insideFull.at < 400) return _insideFull.full;
+
+        const int HTCAPTION = 2;
+        int y = r.Top + (int)(14 * Scale);
+        // Zuletzt gefundene Stelle zuerst – im normalen Betrieb genügt so eine einzige Abfrage
+        int known = same ? _insideFull.captionX : 0;
+        if (known > 0 && HitTest(h, r.Right - known, y) == HTCAPTION)
+        {
+            _insideFull = (h, now, false, known);
+            return false;
+        }
+        // Links neben den Fensterknöpfen ist im normalen Fenster immer ein Stück freie Titelleiste
+        for (int dx = 140; dx <= 380; dx += 12)
+        {
+            int off = (int)(dx * Scale), hit = HitTest(h, r.Right - off, y);
+            if (hit < 0) // gerade beschäftigt: beim bisherigen Stand bleiben
+            {
+                _insideFull = (h, now, same && _insideFull.full, known);
+                return _insideFull.full;
+            }
+            if (hit == HTCAPTION)
+            {
+                _insideFull = (h, now, false, off);
+                return false;
+            }
+        }
+        if (!same || !_insideFull.full) Log.Write($"Vollbild im Fenster erkannt: {Win.ExeName(h)}");
+        _insideFull = (h, now, true, known);
+        return true;
+    }
+
+    private static int HitTest(IntPtr h, int x, int y) =>
+        Native.SendMessageTimeout(h, 0x0084 /* WM_NCHITTEST */, IntPtr.Zero, (IntPtr)((y << 16) | (x & 0xFFFF)), 0x0002 /* ABORTIFHUNG */, 50, out var r) == IntPtr.Zero
+            ? -1 : (int)r;
+
     /// <summary>Fenster ist gerade "Vollbild auf einer Hälfte" (Leiste dort soll dahinter).</summary>
     public bool IsHalfFullscreen(IntPtr h)
     {
+        if (LeftFullscreen(h)) return false;
         if (!_halfFull.TryGetValue(h, out var left)) return false;
         return Win.Rect(h) == FullZone(h, left);
     }
@@ -614,6 +818,13 @@ internal sealed class ZoneManager : IDisposable
     private void OnShow(IntPtr hook, uint ev, IntPtr h, int idObject, int idChild, uint thread, uint time)
     {
         if (idObject != Native.OBJID_WINDOW || idChild != 0 || h == IntPtr.Zero) return;
+        // Player, die für das Vollbild ein neues Fenster öffnen (das bewegt sich nicht mehr, wird also sonst übersehen).
+        // Nur bekannte Player: Screenshot-Werkzeuge und Overlays decken den Monitor absichtlich ab.
+        if (Win.Rect(h).Contains(_layout().Monitor) && PlayerExes.Contains(Win.ExeName(h)))
+        {
+            Perf.Run("Player-Vollbild", () => HandleFullscreen(h));
+            return;
+        }
         if (_ruleDone.Contains(h)) return;
         var cfg = _cfg();
         if (cfg.AppRules.Count == 0 && (!cfg.RememberPlaces || cfg.LastPlaces.Count == 0)) return;
@@ -890,7 +1101,9 @@ internal sealed class ZoneManager : IDisposable
         foreach (var h in _slotOf.Keys.Where(k => !Native.IsWindow(k)).ToList()) _slotOf.Remove(h);
         _zoomed.RemoveWhere(h => !Native.IsWindow(h));
         foreach (var h in _lastSide.Keys.Where(k => !Native.IsWindow(k)).ToList()) _lastSide.Remove(h);
+        foreach (var h in _lastNormal.Keys.Where(k => !Native.IsWindow(k)).ToList()) _lastNormal.Remove(h);
         foreach (var h in _halfFull.Keys.Where(k => !Native.IsWindow(k)).ToList()) _halfFull.Remove(h);
+        _borderlessFull.RemoveWhere(h => !Native.IsWindow(h));
         foreach (var h in _fullFix.Keys.Where(k => !Native.IsWindow(k)).ToList()) _fullFix.Remove(h);
         foreach (var h in _dropTarget.Keys.Where(k => !Native.IsWindow(k)).ToList()) _dropTarget.Remove(h);
         _ruleDone.RemoveWhere(h => !Native.IsWindow(h));
