@@ -215,6 +215,8 @@ internal static class Win
         Native.SetForegroundWindow(h);
     }
 
+    [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int pid);
+
     /// <summary>
     /// Programm, Datei, Ordner oder Link öffnen – immer mit normalen Rechten. Läuft SplitDesk mit Adminrechten
     /// (schneller Start), übernimmt der Explorer das Öffnen, sonst liefe alles Gestartete auch als Admin.
@@ -236,6 +238,8 @@ internal static class Win
                 Log.Write($"Öffnen: {target} gibt es nicht mehr → {moved}");
                 target = moved;
             }
+            // Läuft das Programm schon (z. B. im Infobereich), darf es sein Fenster selbst nach vorne holen
+            AllowSetForegroundWindow(-1 /* ASFW_ANY */);
             if (Environment.IsPrivilegedProcess || target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true });
             else

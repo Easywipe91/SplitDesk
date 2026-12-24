@@ -27,6 +27,7 @@ internal static class SmokeTest
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         if (Path.GetFileName(Environment.ProcessPath) == "testapp.exe") { Application.Run(new TestWindow(false, name: "Zweitprogramm")); return 0; } // startet ohne Parameter
         if (args.Contains("--window")) { Application.Run(new TestWindow(false)); return 0; }
+        if (Path.GetFileName(Environment.ProcessPath) == "demo.exe") { Application.Run(new TestWindow(false, name: "Demo gestartet")); return 0; }
         if (args.Contains("--media")) { Application.Run(new MediaWindow()); return 0; }
         if (args.Contains("--drop")) { Application.Run(new DropWindow()); return 0; }
         if (args.Contains("--source")) { Application.Run(new SourceWindow()); return 0; }
@@ -50,7 +51,7 @@ internal static class SmokeTest
 
         foreach (var (name, test) in new (string, Action)[]
                  {
-                     ("Start", Start), ("Fenster", Windows), ("Szenen", Scenes), ("Stream Deck", StreamDeck), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Videoplayer", Players), ("Ränder", Edges), ("Vorschau", Previews), ("Menüs", Menus),
+                     ("Start", Start), ("Fenster", Windows), ("Szenen", Scenes), ("Stream Deck", StreamDeck), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Videoplayer", Players), ("Ränder", Edges), ("Vorschau", Previews), ("Hilfsprogramm", HelperPin), ("Menüs", Menus),
                      ("Zweiter Start", SecondStart), ("Absturzwächter", Watchdog), ("Beenden", Quit),
                      ("Update", Update), ("Update mit falscher Prüfsumme", BadUpdate), ("Rückfall", Rollback),
                  })
@@ -698,6 +699,58 @@ internal static class SmokeTest
         Thread.Sleep(300);
         U.Button(false);
         Thread.Sleep(300);
+    }
+
+    /// <summary>
+    /// Wie bei Steam: Das Fenster gehört einem Hilfsprogramm in einem Unterordner, und genau das wurde früher angeheftet.
+    /// Der Pin muss sich auf das eigentliche Programm umstellen und es starten.
+    /// </summary>
+    private static void HelperPin()
+    {
+        KillWindows();
+        var own = Path.GetDirectoryName(Environment.ProcessPath!)!;
+        var root = Path.Combine(Path.GetTempPath(), "DemoApp");
+        var sub = Path.Combine(root, "bin", "cef", "cef.win64");
+        Directory.CreateDirectory(sub);
+        foreach (var dir in new[] { root, sub })
+            foreach (var f in Directory.GetFiles(own, "*.dll").Concat(Directory.GetFiles(own, "*.json")))
+                File.Copy(f, Path.Combine(dir, Path.GetFileName(f)), true);
+        var main = Path.Combine(root, "demo.exe");
+        var helper = Path.Combine(sub, "demowebhelper.exe");
+        File.Copy(Environment.ProcessPath!, main, true);
+        File.Copy(Environment.ProcessPath!, helper, true);
+
+        Launch(_exe, "--quit").WaitForExit(15000);
+        Until(() => Mains().Count == 0, 10);
+        var cfg = System.Text.Json.Nodes.JsonNode.Parse(Cfg())!;
+        cfg["ExtraPins"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["Path"] = helper, ["Name"] = "Demo Client WebHelper" });
+        cfg["TaskbarOrder"] = new System.Text.Json.Nodes.JsonArray(helper.ToLowerInvariant());
+        File.WriteAllText(Path.Combine(Data, "config.json"), cfg.ToJsonString());
+        Launch(_exe, "--background");
+        Check("Neustart", Until(BarsVisible, 20));
+        Check("Pin auf das Hauptprogramm umgestellt", Until(() => Cfg().Contains("DemoApp\\\\demo.exe") && !Cfg().Contains("demowebhelper"), 8), Cfg());
+
+        Launch(helper, "--other");
+        IntPtr h = IntPtr.Zero;
+        Until(() => (h = U.FindWindow(null, "Drittfenster")) != IntPtr.Zero, 15);
+        Thread.Sleep(1500);
+        Check("Fenster des Hilfsprogramms beim Pin, nur ein Symbol", Regex.Matches(LastBar(), "g:demo").Count == 1, LastBar());
+        Kill("demowebhelper");
+        Thread.Sleep(1200);
+        U.SetCursorPos(LastBar().Contains("g:demo.exe=") ? Pos("g:demo.exe") : Pos("g:" + main.ToLowerInvariant()));
+        U.Click();
+        Check("Klick startet das Hauptprogramm", Until(() => (h = U.FindWindow(null, "Demo gestartet")) != IntPtr.Zero && U.IsWindowVisible(h), 15));
+        Check("  Fenster ist vorne", Until(() => U.Foreground() == h, 4));
+        Shot("hilfsprogramm");
+        Kill("demo");
+
+        Launch(_exe, "--quit").WaitForExit(15000);
+        Until(() => Mains().Count == 0, 10);
+        Reset();
+        Launch(_exe, "--background");
+        Until(BarsVisible, 20);
+        Thread.Sleep(1500);
+        OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
     }
 
     private static void Menus()

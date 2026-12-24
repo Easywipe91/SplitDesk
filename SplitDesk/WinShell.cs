@@ -362,6 +362,34 @@ internal sealed class PinInfo
 
 internal static class Pins
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> MainExes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Bei manchen Programmen gehört das Fenster einem Hilfsprogramm, das allein gestartet nichts tut
+    /// (Steam: bin\cef\…\steamwebhelper.exe). Dann das eigentliche Programm in einem Ordner darüber nehmen (steam.exe).
+    /// </summary>
+    public static string MainExe(string path)
+    {
+        const string helper = "webhelper.exe";
+        if (!path.EndsWith(helper, StringComparison.OrdinalIgnoreCase)) return path;
+        return MainExes.GetOrAdd(path, p =>
+        {
+            try
+            {
+                var name = Path.GetFileName(p)[..^helper.Length];
+                if (name.Length == 0) return p;
+                var dir = Path.GetDirectoryName(p);
+                for (int i = 0; i < 5 && dir != null; i++, dir = Path.GetDirectoryName(dir))
+                {
+                    var main = Path.Combine(dir, name + ".exe");
+                    if (File.Exists(main)) return main;
+                }
+            }
+            catch { }
+            return p;
+        });
+    }
+
     public static string WindowsPinFolder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
@@ -442,6 +470,15 @@ internal static class Pins
             {
                 Log.Write($"Pin umgestellt: {e.Path} → {fixedPath}");
                 e.Path = fixedPath;
+                repaired = true;
+            }
+            if (MainExe(e.Path) is var main && main != e.Path)
+            {
+                Log.Write($"Pin umgestellt: {e.Path} → {main}");
+                string oldKey = e.Path.ToLowerInvariant(), newKey = main.ToLowerInvariant();
+                cfg.TaskbarOrder = cfg.TaskbarOrder.Select(k => k == oldKey ? newKey : k).Distinct().ToList(); // Platz in der Leiste behalten
+                e.Path = main;
+                e.Name = Path.GetFileNameWithoutExtension(main) is { Length: > 0 } n ? char.ToUpper(n[0]) + n[1..] : "";
                 repaired = true;
             }
             bool app = e.Path.StartsWith(AppsFolderPrefix, StringComparison.OrdinalIgnoreCase);

@@ -262,6 +262,7 @@ internal sealed class SplitTaskbar : Form
         if (_winInfo.TryGetValue(h, out var info)) return info;
         var path = Win.ProcessPath(Win.Pid(h));
         bool frameHost = path != null && path.EndsWith("applicationframehost.exe", StringComparison.OrdinalIgnoreCase);
+        if (path != null) path = Pins.MainExe(path); // Steam & Co.: Fenster gehört einem Hilfsprogramm
         string? aumid = path == null || frameHost ? WinShell.GetAumid(h) : null;
         // Store-/MSIX-Programme (z. B. Claude) liegen in einem Ordner mit Versionsnummer – nach der App-ID gruppieren,
         // sonst passt ein Pin nach dem nächsten App-Update nicht mehr.

@@ -358,6 +358,7 @@ internal sealed class SceneManager
     internal static string? Resolve(string launch)
     {
         if (launch.Length == 0) return null;
+        launch = Pins.MainExe(launch);
         if (launch.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || File.Exists(launch)) return launch;
         try
         {
