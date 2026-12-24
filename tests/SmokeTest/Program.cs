@@ -172,6 +172,7 @@ internal static class SmokeTest
         U.SetCursorPos(W / 4, H / 2);
         Check("Vollbild bleibt auf der linken Hälfte", Until(() => left.Contains(U.Rect(v)) && U.Rect(v).Width == W / 2, 6), U.Rect(v));
         Check("Leere Hälfte wird schwarz (samt Leiste)", Until(RightBlack, 6));
+        Check("  Volle Höhe, Leiste dahinter", U.Rect(v).Height == H && Until(() => SameAsVideo(), 3), U.Rect(v));
         Check("  Video bleibt sichtbar", !IsBlack(W / 4, H / 3) && U.Foreground() == v);
         Thread.Sleep(300);
         Shot("video_schwarz");
@@ -180,6 +181,16 @@ internal static class SmokeTest
         Check("Maus dorthin bewegen: sofort wieder da", Until(() => !RightBlack(), 1));
         U.SetCursorPos(W / 4, H / 2);
         Check("Maus zurück: wieder schwarz", Until(RightBlack, 5));
+        U.Keys(0x5B);
+        Check("Win-Taste: Leiste kommt vor", Until(() => !SameAsVideo(), 3));
+        Thread.Sleep(1000);
+        Shot("video_startmenue");
+        U.Keys(0x1B);
+        Thread.Sleep(500);
+        Focus(v);
+        U.SetCursorPos(W / 4, H / 2);
+        Check("  danach wieder dahinter", Until(SameAsVideo, 4));
+        Check("  und wieder schwarz", Until(RightBlack, 6));
 
         var t = OpenWindow("--window", "SmokeTest.exe", "Testfenster");
         U.SetWindowPos(t, IntPtr.Zero, W / 2 + 200, 150, 500, 400, 0x14);
@@ -189,6 +200,9 @@ internal static class SmokeTest
         U.SetCursorPos(W / 4, H / 2);
         Thread.Sleep(5000);
         Check("  bleibt so, auch wenn das Video vorne ist", !RightBlack() && !IsBlack(W / 2 + 400, 300));
+        Focus(t);
+        Thread.Sleep(2500);
+        Check("  nebenan arbeiten: Leiste bleibt hinter dem Video", SameAsVideo());
         Shot("video_mit_fenster");
         U.ShowWindow(t, 6);
         Focus(v);
@@ -200,6 +214,7 @@ internal static class SmokeTest
         U.SetCursorPos(W / 4, H / 2);
         Thread.Sleep(4000);
         Check("  Fenster mit Titelleiste: bleibt sichtbar", !RightBlack());
+        Check("  Leiste wieder vorne", !SameAsVideo());
         U.PostMessage(v, 0x8002, IntPtr.Zero, IntPtr.Zero);
         Check("Wieder Vollbild: wieder schwarz", Until(RightBlack, 8));
 
@@ -279,12 +294,14 @@ internal static class SmokeTest
                 Check($"  Vollbild {i}: andere Hälfte schwarz", Until(RightBlack, 10));
                 Check("  Video bleibt auf seiner Hälfte", U.Visible(h).Right <= W / 2 + 1 && IsGreen(W / 4, 40), U.Visible(h));
                 Check("  Kein Streifen am Rand", IsGreen(3, H / 3) && IsGreen(W / 2 - 4, H / 3));
+                Check("  Volle Höhe, Leiste dahinter", Until(() => IsGreen(W / 4, H - 6) && IsGreen(60, H - 6), 3), U.Visible(h));
                 Shot($"{name}_vollbild{i}");
                 U.Keys(0x46);
                 Check($"  Vollbild {i} beendet: nicht mehr schwarz", Until(() => !RightBlack(), 4));
                 Thread.Sleep(4000);
                 Check("  bleibt so", !RightBlack());
                 Check("  Fenster sitzt wieder genau", Near2(U.Visible(h), dock), U.Visible(h));
+                Check("  Leiste wieder da", !IsGreen(W / 4, H - 6) && !IsGreen(60, H - 6));
             }
             Shot($"{name}_danach");
             Kill(name);
@@ -337,6 +354,7 @@ internal static class SmokeTest
                 U.Keys(full);
                 Check($"  Vollbild {i}: andere Hälfte schwarz", Until(RightBlack, 10));
                 if (!store) Check("  Video bleibt auf seiner Hälfte", IsGreen(W / 4, H / 2 - 100));
+                if (name == "vlc") Check("  Volle Höhe, Leiste dahinter", Until(() => IsBlack(20, H - 6) && IsBlack(W / 4, H - 20), 3));
                 Shot($"{name}_vollbild{i}");
                 Console.WriteLine("         " + string.Join(" | ", U.TopWindows().Where(w => U.IsWindowVisible(w) && U.Pid(w) == U.Pid(h)).Select(w => $"{U.ClassName(w)} '{U.Title(w)}' {U.Rect(w)} {U.Styles(w)}")));
                 U.Keys(full);
@@ -357,6 +375,16 @@ internal static class SmokeTest
 
     private static bool Near2(Rectangle a, Rectangle b) =>
         Math.Abs(a.X - b.X) <= 1 && Math.Abs(a.Y - b.Y) <= 1 && Math.Abs(a.Right - b.Right) <= 1 && Math.Abs(a.Bottom - b.Bottom) <= 1;
+
+    private static Color Pixel(int x, int y)
+    {
+        using var bmp = new Bitmap(1, 1);
+        using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, bmp.Size);
+        return bmp.GetPixel(0, 0);
+    }
+
+    /// <summary>Unten, wo sonst die linke Leiste liegt, ist das Testvideo zu sehen.</summary>
+    private static bool SameAsVideo() => new[] { 20, 200, W / 4, W / 2 - 200 }.All(x => Pixel(x, H - 8) == Pixel(x, H / 3));
 
     private static bool IsGreen(int x, int y)
     {

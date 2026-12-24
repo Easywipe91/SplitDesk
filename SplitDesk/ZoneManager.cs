@@ -69,6 +69,7 @@ internal sealed class ZoneManager : IDisposable
         _showHook = Native.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
             IntPtr.Zero, _showDelegate, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
         _dragTimer.Tick += (_, _) => OnDragTick();
+        _insideTimer.Tick += (_, _) => StepInside();
     }
 
     private IntPtr HookLocation(uint pid) =>
@@ -230,7 +231,7 @@ internal sealed class ZoneManager : IDisposable
                 var r = Win.Rect(h);
                 if (r == zone)
                 {
-                    stable++;
+                    if (++stable == 1) FullscreenChanged?.Invoke(); // Leiste gleich dahinter legen
                 }
                 else if (r.Contains(lay.Monitor) || r.Width > zone.Width)
                 {
@@ -269,6 +270,7 @@ internal sealed class ZoneManager : IDisposable
         {
             _fullFix.Remove(h);
         }
+        FullscreenChanged?.Invoke();
         if (retry)
         {
             _fullFix[h] = DateTime.UtcNow;
@@ -350,6 +352,119 @@ internal sealed class ZoneManager : IDisposable
         Log.Write($"Vollbild beendet: {Win.ExeName(h)} {Win.VisibleRect(h)}");
         if (_zoneOf.TryGetValue(h, out var zone)) _ = Refit(h, zone);
         else _ = RestoreFloating(h);
+        FullscreenChanged?.Invoke();
+    }
+
+    /// <summary>Ein Vollbild auf einer Hälfte hat begonnen oder aufgehört (für die Taskleiste dort).</summary>
+    public event Action? FullscreenChanged;
+
+    /// <summary>
+    /// Vollbild, das auf dieser Hälfte gerade ganz oben liegt (sonst 0) – auch wenn nebenan in einem anderen
+    /// Fenster gearbeitet wird. Die Taskleiste dort bleibt solange dahinter.
+    /// </summary>
+    public IntPtr FullscreenOn(bool left)
+    {
+        if (_halfFull.Count == 0 && _stretched.Count == 0) return IntPtr.Zero;
+        var lay = _layout();
+        var half = left ? lay.LeftZone : lay.RightZone;
+        IntPtr full = IntPtr.Zero;
+        foreach (var (h, side) in _halfFull)
+            if (side == left && Native.IsWindowVisible(h) && !Native.IsIconic(h) && IsHalfFullscreen(h)) full = h;
+        foreach (var h in _stretched.Keys)
+            if (_stretched[h].left == left && Native.IsWindowVisible(h) && !Native.IsIconic(h)) full = h;
+        if (full == IntPtr.Zero) return IntPtr.Zero;
+
+        // Eigenes Fenster (Startmenü, Einstellungen …) auf dieser Hälfte vorne: Leiste zeigen
+        var fg = Native.GetForegroundWindow();
+        if (fg != IntPtr.Zero && Win.IsOwnProcess(fg) && Native.IsWindowVisible(fg) && Win.Rect(fg).IntersectsWith(half)) return IntPtr.Zero;
+
+        if ((Win.ExStyle(full) & Native.WS_EX_TOPMOST) != 0) return full;
+        foreach (var w in Win.AppWindows()) // von vorne nach hinten
+        {
+            if (w == full) return full;
+            if (!Native.IsWindow(w) || Native.IsIconic(w)) continue;
+            var part = Rectangle.Intersect(Win.VisibleRect(w), half);
+            if (part.Width > 8 && part.Height > 8) return IntPtr.Zero; // anderes Fenster liegt über dem Video
+        }
+        return full;
+    }
+
+    // ---- Firefox: Vollbild im normalen Fenster auf die volle Höhe ziehen ----
+
+    private readonly Dictionary<IntPtr, (bool left, Rectangle back, Rectangle set)> _stretched = new();
+    private readonly System.Windows.Forms.Timer _insideTimer = new() { Interval = 200 };
+    private int _insideSeen;
+
+    /// <summary>Regelmäßig aufrufen: Die genaue Überwachung läuft nur, solange Firefox vorne ist.</summary>
+    public void WatchInside()
+    {
+        if (!_insideTimer.Enabled && (_stretched.Count > 0 || InsideCandidate() != IntPtr.Zero)) _insideTimer.Start();
+    }
+
+    private IntPtr InsideCandidate()
+    {
+        if (!_cfg().HalfFullscreen || !OverTaskbar) return IntPtr.Zero;
+        var h = Native.GetForegroundWindow();
+        return h != IntPtr.Zero && Win.ClassName(h) == "MozillaWindowClass" && !Native.IsIconic(h) && !Native.IsZoomed(h)
+            && !_halfFull.ContainsKey(h) && !_games.IsGameWindow(h) && !_cfg().IsIgnored(Win.ExeName(h)) ? h : IntPtr.Zero;
+    }
+
+    private void StepInside()
+    {
+        try
+        {
+            foreach (var (h, s) in _stretched.ToList())
+            {
+                if (!Native.IsWindow(h)) { EndStretch(h); continue; }
+                if (Native.IsIconic(h)) continue;
+                var now = Win.VisibleRect(h);
+                if (!Win.Near(now, s.set, Tolerance)) { EndStretch(h); continue; } // inzwischen anders angeordnet
+                if (OverTaskbar)
+                {
+                    if (IsFullscreenInsideWindow(h, now, 150)) continue;
+                    // Maus ganz oben: Firefox blendet bei F11 die Tabs nur vorübergehend ein
+                    var top = now with { Height = (int)(130 * Scale) };
+                    if (Native.GetForegroundWindow() == h && top.Contains(Cursor.Position)) continue;
+                }
+                Win.SnapTo(h, _zoneOf.TryGetValue(h, out var zone) ? zone : s.back);
+                EndStretch(h);
+            }
+
+            var c = InsideCandidate();
+            if (c == IntPtr.Zero)
+            {
+                _insideSeen = 0;
+                if (_stretched.Count == 0) _insideTimer.Stop();
+                return;
+            }
+            if (_stretched.ContainsKey(c)) return;
+
+            var lay = _layout();
+            var r = Win.VisibleRect(c);
+            bool left = Win.Center(r).X < lay.SplitX;
+            var half = left ? lay.LeftZone : lay.RightZone;
+            var work = lay.WorkFor(left);
+            if (work == half || !Win.Near(r, work, Math.Max(Tolerance, 12)) && !Win.Near(r, half, Tolerance)
+                || !IsFullscreenInsideWindow(c, r, 150))
+            {
+                _insideSeen = 0;
+                return;
+            }
+            if (++_insideSeen < 2) return; // kurze Fehlmessung beim Umschalten ausschließen
+            _insideSeen = 0;
+            Win.SnapTo(c, half);
+            _stretched[c] = (left, work, half);
+            Log.Write($"Vollbild im Fenster: {Win.ExeName(c)} volle Höhe → {Win.VisibleRect(c)}");
+            FullscreenChanged?.Invoke();
+        }
+        catch (Exception ex) { Log.WriteLimited("inside", "Vollbild im Fenster: " + ex); }
+    }
+
+    private void EndStretch(IntPtr h)
+    {
+        _stretched.Remove(h);
+        Log.Write("Vollbild im Fenster beendet");
+        FullscreenChanged?.Invoke();
     }
 
     /// <summary>Wie <see cref="Refit"/>, für Fenster, die vorher frei auf dem Bildschirm lagen.</summary>
@@ -443,11 +558,11 @@ internal sealed class ZoneManager : IDisposable
     /// Im Vollbild blendet Firefox Tabs und Leisten aus. Von außen erkennbar daran, dass sich das Fenster oben
     /// nirgends mehr anfassen und verschieben lässt (WM_NCHITTEST meldet keine Titelleiste mehr).
     /// </summary>
-    private bool IsFullscreenInsideWindow(IntPtr h, Rectangle r)
+    private bool IsFullscreenInsideWindow(IntPtr h, Rectangle r, int maxAge = 400)
     {
         long now = Environment.TickCount64;
         bool same = _insideFull.h == h;
-        if (same && now - _insideFull.at < 400) return _insideFull.full;
+        if (same && now - _insideFull.at < maxAge) return _insideFull.full;
 
         const int HTCAPTION = 2;
         int y = r.Top + (int)(14 * Scale);
@@ -485,6 +600,7 @@ internal sealed class ZoneManager : IDisposable
     /// <summary>Fenster ist gerade "Vollbild auf einer Hälfte" (Leiste dort soll dahinter).</summary>
     public bool IsHalfFullscreen(IntPtr h)
     {
+        if (_stretched.ContainsKey(h)) return true;
         if (LeftFullscreen(h)) return false;
         if (!_halfFull.TryGetValue(h, out var left)) return false;
         return Win.Rect(h) == FullZone(h, left);
@@ -497,7 +613,10 @@ internal sealed class ZoneManager : IDisposable
         return NeedsFullHeight(Win.ExeName(h)) ? (left ? lay.LeftZone : lay.RightZone) : lay.WorkFor(left);
     }
 
-    private bool NeedsFullHeight(string exe) =>
+    /// <summary>Die Taskleiste von Windows bliebe über dem Video liegen – deshalb nur mit der eigenen.</summary>
+    private bool OverTaskbar => _cfg().FullscreenOverTaskbar && _cfg().HideWindowsTaskbar;
+
+    private bool NeedsFullHeight(string exe) => OverTaskbar ||
         _cfg().FullHeightFullscreen.Any(e => AppConfig.Normalize(e) == AppConfig.Normalize(exe));
 
     private async Task HandleNativeMaximize(IntPtr h)
@@ -1116,6 +1235,9 @@ internal sealed class ZoneManager : IDisposable
         if (_moveHook != IntPtr.Zero) Native.UnhookWinEvent(_moveHook);
         if (_showHook != IntPtr.Zero) Native.UnhookWinEvent(_showHook);
         _dragTimer.Stop();
+        _insideTimer.Dispose();
+        foreach (var (h, s) in _stretched) // beim Beenden nicht zu hoch zurücklassen
+            if (Native.IsWindow(h) && !Native.IsIconic(h) && Win.Near(Win.VisibleRect(h), s.set, Tolerance)) Win.SnapTo(h, s.back);
         _preview.Dispose();
         _picker.Dispose();
         _assist.Dispose();

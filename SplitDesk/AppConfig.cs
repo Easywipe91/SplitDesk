@@ -44,6 +44,9 @@ internal sealed class AppConfig
     /// <summary>Vollbild (z. B. YouTube, F11) nur auf der Hälfte, auf der das Fenster liegt.</summary>
     public bool HalfFullscreen { get; set; } = true;
 
+    /// <summary>Vollbild auf einer Hälfte nutzt die volle Höhe und verdeckt die eigene Taskleiste.</summary>
+    public bool FullscreenOverTaskbar { get; set; } = true;
+
     /// <summary>Bei Vollbild auf einer Hälfte die andere schwarz schalten, wenn dort kein Fenster ist.</summary>
     public bool BlackoutOtherHalf { get; set; } = true;
 

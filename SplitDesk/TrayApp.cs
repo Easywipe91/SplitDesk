@@ -66,10 +66,11 @@ internal sealed class TrayApp : ApplicationContext
         _blackout = new Blackout(() => _cfg, _zones.EmptyHalfBesideFullscreen);
         _games.GameForegroundChanged += (cover, h) =>
         {
-            var wr = cover && h != IntPtr.Zero ? Win.Rect(h) : Rectangle.Empty;
-            _bar.SetGameMode(cover && wr.IntersectsWith(_layout.TaskbarLeft), h);
-            _bar2.SetGameMode(cover && wr.IntersectsWith(_layout.TaskbarRight), h);
+            _coverWindow = cover && !_zones.IsHalfFullscreen(h) ? h : IntPtr.Zero;
+            UpdateBarCover();
         };
+        _games.ForegroundChanged += h => { UpdateBarCover(); _zones.WatchInside(); };
+        _zones.FullscreenChanged += UpdateBarCover;
         _bar.HotkeyPressed += OnHotkey;
         foreach (var bar in Bars)
         {
@@ -185,6 +186,7 @@ internal sealed class TrayApp : ApplicationContext
                     foreach (var other in Bars) if (other != bar) other.CloseStart();
                     if (bar.Visible) bar.ToggleStart();
                     _games.RefreshForeground();
+                    UpdateBarCover(); // Startmenü über einem Video: Leiste mit zeigen
                 }));
             }
             catch { return false; }
@@ -467,6 +469,29 @@ internal sealed class TrayApp : ApplicationContext
         return Layout.Compute(_cfg, px);
     }
 
+    private IntPtr _coverWindow;                 // Spiel im Vordergrund
+    private readonly IntPtr[] _barBehind = new IntPtr[2]; // links/rechts: Leiste liegt hinter diesem Fenster
+
+    /// <summary>
+    /// Die Leiste einer Hälfte geht hinter ein Spiel oder Vollbild-Video dort. Beim Video bleibt sie auch dahinter,
+    /// während man auf der anderen Hälfte arbeitet – sonst läge sie über dem unteren Bildrand.
+    /// </summary>
+    private void UpdateBarCover()
+    {
+        Set(0, _bar, _layout.TaskbarLeft, true);
+        Set(1, _bar2, _layout.TaskbarRight, false);
+
+        void Set(int i, SplitTaskbar bar, Rectangle area, bool left)
+        {
+            var behind = IntPtr.Zero;
+            if (_coverWindow != IntPtr.Zero && Win.Rect(_coverWindow).IntersectsWith(area)) behind = _coverWindow;
+            else if (_zones.FullscreenOn(left) is var f && f != IntPtr.Zero && Win.Rect(f).IntersectsWith(area)) behind = f;
+            if (behind == _barBehind[i]) return;
+            _barBehind[i] = behind;
+            bar.SetGameMode(behind != IntPtr.Zero, behind);
+        }
+    }
+
     private void OnTick() => Perf.Run("Takt", TickCore);
 
     private void TickCore()
@@ -478,6 +503,8 @@ internal sealed class TrayApp : ApplicationContext
             if (!_cfg.HideWindowsTaskbar && _tickCount % 4 == 0) Perf.Run("Arbeitsbereich prüfen", CheckWorkArea);
             Perf.Run("Spiele prüfen", _games.Tick);
 
+            _zones.WatchInside(); // Firefox-Vollbild
+            UpdateBarCover();
             _blackout.Check(); // Vollbild auf einer Hälfte, andere leer → schwarz
 
             // Spielmodus: Spiel (oder Vollbild) vorne → alles, was nur der Anzeige dient, deutlich seltener
@@ -542,6 +569,8 @@ internal sealed class TrayApp : ApplicationContext
         _layout = ComputeLayout();
         ApplyTaskbarMode();
         _zones.Relayout();
+        _barBehind[0] = _barBehind[1] = new IntPtr(-1); // Leiste neu gesetzt: Reihenfolge neu bestimmen
+        UpdateBarCover();
     }
 
     /// <summary>Eigene Leiste + Windows-Leiste ausblenden, oder nur Original-Taskleiste.</summary>

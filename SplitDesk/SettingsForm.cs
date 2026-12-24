@@ -14,6 +14,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _maximize = new();
     private readonly CheckBox _halfFull = new();
     private readonly CheckBox _blackout = new();
+    private readonly CheckBox _overBar = new();
     private readonly CheckBox _winArrows = new();
     private readonly CheckBox _dragDock = new();
     private readonly CheckBox _restoreLayout = new();
@@ -108,9 +109,9 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(480, 532);
+        ClientSize = new Size(480, 554);
 
-        var tabs = new TabControl { Location = new Point(10, 10), Size = new Size(460, 382) };
+        var tabs = new TabControl { Location = new Point(10, 10), Size = new Size(460, 404) };
         Controls.Add(tabs);
         BuildGeneral(Page(tabs, L.T("Allgemein", "General")));
         BuildTaskbar(Page(tabs, L.T("Taskleiste", "Taskbar")));
@@ -122,26 +123,26 @@ internal sealed class SettingsForm : Form
         // ---- Unten (immer sichtbar) ----
         _autostart.Text = L.T("Mit Windows starten (im Hintergrund)", "Start with Windows (in background)");
         _autostart.AutoSize = true;
-        Place(this, _autostart, 14, 404);
+        Place(this, _autostart, 14, 426);
         _fastStart.Text = L.T("Schnell und mit Adminrechten starten", "Start fast and with admin rights");
         _fastStart.AutoSize = true;
-        Place(this, _fastStart, 32, 428);
+        Place(this, _fastStart, 32, 450);
         _tip.SetToolTip(_fastStart, L.T(
             "Startet über die Aufgabenplanung direkt bei der Anmeldung (ohne Verzögerung) und kann auch Fenster verwalten, die als Administrator laufen.",
             "Starts via Task Scheduler right at sign-in (no delay) and can also manage windows running as administrator."));
         _autoUpdate.Text = L.T("Automatisch aktualisieren", "Update automatically");
         _autoUpdate.AutoSize = true;
-        Place(this, _autoUpdate, 14, 456);
+        Place(this, _autoUpdate, 14, 478);
         _checkUpdate.Text = L.T("Jetzt nach Updates suchen", "Check for updates now");
-        Place(this, _checkUpdate, 290, 452, 178, 27);
+        Place(this, _checkUpdate, 290, 474, 178, 27);
         _updateStatus.AutoSize = true;
         _updateStatus.ForeColor = SystemColors.GrayText;
         _updateStatus.Text = $"Version {Updater.Current.ToString(3)}";
-        Place(this, _updateStatus, 14, 484);
-        Place(this, _updateBar, 290, 489, 178, 6);
+        Place(this, _updateStatus, 14, 506);
+        Place(this, _updateBar, 290, 511, 178, 6);
         _status.AutoSize = true;
         _status.Text = L.T("Läuft", "Running");
-        Place(this, _status, 14, 508);
+        Place(this, _status, 14, 530);
 
         ResumeLayout(false);
         PerformLayout();
@@ -168,21 +169,22 @@ internal sealed class SettingsForm : Form
 
         Check(p, _maximize, L.T("Maximieren füllt nur die eigene Hälfte", "Maximize fills only its own half"), 56);
         Check(p, _halfFull, L.T("Vollbild (z. B. YouTube) nur auf der eigenen Hälfte", "Fullscreen (e.g. YouTube) only on its own half"), 82);
-        Check(p, _blackout, L.T("Andere Hälfte dabei schwarz schalten, wenn dort kein Fenster ist", "Turn the other half black meanwhile if no window is there"), 108, 30);
-        Check(p, _winArrows, L.T("Win+Pfeiltasten wie bei zwei Monitoren (Hälften + Spalten)", "Win+Arrow keys like two monitors (halves + columns)"), 134);
-        Check(p, _dragDock, L.T("Andocken beim Ziehen (ersetzt das Andocken von Windows)", "Snap while dragging (replaces Windows snapping)"), 160);
-        Check(p, _restoreLayout, L.T("Fensterpositionen nach Standby / Monitor-Aus wiederherstellen", "Restore window positions after standby / monitor off"), 186);
+        Check(p, _overBar, L.T("Volle Höhe nutzen (Taskleiste dort verdecken)", "Use the full height (covers the taskbar there)"), 108, 30);
+        Check(p, _blackout, L.T("Andere Hälfte dabei schwarz schalten, wenn dort kein Fenster ist", "Turn the other half black meanwhile if no window is there"), 134, 30);
+        Check(p, _winArrows, L.T("Win+Pfeiltasten wie bei zwei Monitoren (Hälften + Spalten)", "Win+Arrow keys like two monitors (halves + columns)"), 160);
+        Check(p, _dragDock, L.T("Andocken beim Ziehen (ersetzt das Andocken von Windows)", "Snap while dragging (replaces Windows snapping)"), 186);
+        Check(p, _restoreLayout, L.T("Fensterpositionen nach Standby / Monitor-Aus wiederherstellen", "Restore window positions after standby / monitor off"), 212);
 
         Hint(p, L.T("Ziehen: oben = Hälfte oder Spalte wählen · linker/rechter Bildschirmrand = äußere Spalte · ", "Dragging: top = pick half or column · left/right screen edge = outer column · ") +
-                L.T("kurz auf der Trennlinie verweilen = innere Spalte.", "pause on the split line = inner column."), 216);
+                L.T("kurz auf der Trennlinie verweilen = innere Spalte.", "pause on the split line = inner column."), 240);
 
         _export.Text = L.T("Einstellungen sichern …", "Back up settings …");
-        Place(p, _export, 12, 258, 170, 27);
+        Place(p, _export, 12, 280, 170, 27);
         _import.Text = L.T("Einstellungen laden …", "Load settings …");
-        Place(p, _import, 190, 258, 170, 27);
+        Place(p, _import, 190, 280, 170, 27);
         _report.Text = L.T("Fehlerbericht erstellen", "Create error report");
-        Place(p, _report, 12, 290, 170, 27);
-        Hint(p, L.T("Packt Log, Einstellungen und Systeminfos als ZIP auf den Desktop – zum Weitergeben bei Problemen.", "Puts log, settings and system info as a ZIP on the desktop – to share when something goes wrong."), 320);
+        Place(p, _report, 12, 312, 170, 27);
+        Hint(p, L.T("Packt Log, Einstellungen und Systeminfos als ZIP auf den Desktop – zum Weitergeben bei Problemen.", "Puts log, settings and system info as a ZIP on the desktop – to share when something goes wrong."), 342);
     }
 
     private void BuildTaskbar(Control p)
@@ -496,7 +498,8 @@ internal sealed class SettingsForm : Form
             Debounce();
         };
         Bind(_maximize, v => _cfg().InterceptMaximize = v);
-        Bind(_halfFull, v => { _cfg().HalfFullscreen = v; _blackout.Enabled = v; });
+        Bind(_halfFull, v => { _cfg().HalfFullscreen = v; _blackout.Enabled = v; _overBar.Enabled = v; });
+        Bind(_overBar, v => _cfg().FullscreenOverTaskbar = v);
         Bind(_blackout, v => _cfg().BlackoutOtherHalf = v);
         Bind(_winArrows, v => _cfg().WinArrowKeys = v);
         Bind(_dragDock, v => _cfg().DragDock = v);
@@ -839,6 +842,8 @@ internal sealed class SettingsForm : Form
             _halfFull.Checked = cfg.HalfFullscreen;
             _blackout.Checked = cfg.BlackoutOtherHalf;
             _blackout.Enabled = cfg.HalfFullscreen;
+            _overBar.Checked = cfg.FullscreenOverTaskbar;
+            _overBar.Enabled = cfg.HalfFullscreen;
             _winArrows.Checked = cfg.WinArrowKeys;
             _dragDock.Checked = cfg.DragDock;
             _restoreLayout.Checked = cfg.RestoreLayout;

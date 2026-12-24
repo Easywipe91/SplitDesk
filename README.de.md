@@ -18,7 +18,7 @@ Funktioniert mit jedem breiten Monitor (z. B. 21:9 oder 32:9), die Aufteilung is
 - Jede Hälfte hat **zwei Spalten** – Fenster rasten wie bei Windows nebeneinander ein
 - **Win+Pfeiltasten** wie bei zwei Monitoren, **Einrasten beim Ziehen** an den Rändern und oben (mit Auswahl ganze Hälfte / Spalte)
 - **Snap Assist**: nach dem Einrasten in eine Spalte werden die übrigen Fenster für die freie Spalte angeboten
-- **Vollbild** (z. B. YouTube) bleibt auf der eigenen Hälfte; ist die andere leer, wird sie schwarz
+- **Vollbild** (z. B. YouTube) bleibt auf der eigenen Hälfte und nutzt die volle Höhe (Taskleiste dort auf Wunsch sichtbar); ist die andere leer, wird sie schwarz
 - **Programme merken sich ihren Platz**: ein Fenster öffnet sich dort, wo es zuletzt angedockt war
 - **Programme fest zuweisen**: z. B. Discord öffnet sich immer rechts (auch in einer Spalte) – auch nach einem Neustart
 - **Layout wiederherstellen** nach Standby oder wenn der Monitor aus- und wieder angeht
