@@ -1547,6 +1547,114 @@ internal sealed class SplitTaskbar : Form
 
     // ---------------- Vorschaubilder / Flyout ----------------
 
+    private void OpenThumbs(Group g, bool peek)
+    {
+        var anchor = RectangleToScreen(g.Bounds) with { Y = Top, Height = 0 };
+        _thumbs.Open(g, g.Windows, g.Icon, anchor, Bounds, _s, Handle, peek, MediaMatcher(g));
+    }
+
+    /// <summary>
+    /// Gehört eine Medien-Kennung zu dieser App? Je nach Programm ist das der Exe-Name („Spotify.exe“), die App-ID der
+    /// Store-App oder eine eigene Kennung (Chrome, Firefox).
+    /// </summary>
+    private Func<string, bool> MediaMatcher(Group g)
+    {
+        var ids = new HashSet<string>();
+        void Add(string? id) { if (!string.IsNullOrEmpty(id)) ids.Add(id.ToLowerInvariant()); }
+        Add(g.Aumid);
+        Add(g.Pin?.MatchAumid);
+        foreach (var h in g.Windows) Add(WinShell.GetAumid(h));
+        var path = g.Windows.Count > 0 ? Win.ProcessPath(Win.Pid(g.Windows[0])) : null;
+        if (path != null && path.EndsWith("applicationframehost.exe", StringComparison.OrdinalIgnoreCase)) path = null;
+        var exe = path == null ? "" : Path.GetFileName(path).ToLowerInvariant();
+        var name = Path.GetFileNameWithoutExtension(exe);
+        Add(path);
+        Add(exe);
+        Add(name);
+        return id =>
+        {
+            id = id.ToLowerInvariant();
+            if (id.Length == 0) return false;
+            if (ids.Contains(id)) return true;
+            if (exe.Length == 0) return false;
+            if (id.EndsWith("\\" + exe) || id.StartsWith(name + ".") && !id.EndsWith(".exe")) return true; // z. B. „Chrome.UserData.Profile1“
+            return exe == "firefox.exe" && id.Length == 16 && id.All(char.IsAsciiHexDigit);
+        };
+    }
+
+    // ---------------- Dateien auf ein Symbol ziehen ----------------
+
+    private Group? _dropGroup;
+    private DateTime _dropSince, _dropLeft;
+    private bool _dropDone;
+
+    /// <summary>Liegt an diesem Bildschirmpunkt wirklich die Leiste oder ihre Vorschau (und nicht ein Spiel davor)?</summary>
+    public bool OwnsPoint(Point p)
+    {
+        if (!Visible || !(Bounds.Contains(p) || _thumbs.Visible && _thumbs.Bounds.Contains(p))) return false;
+        var h = Native.WindowFromPoint(p);
+        return h == Handle || _thumbs.IsHandleCreated && h == _thumbs.Handle;
+    }
+
+    public void DragHover(Point p)
+    {
+        _dropLeft = default;
+        if (_thumbs.Visible && _thumbs.Bounds.Contains(p))
+        {
+            if (_thumbs.DragHover(p) is var w && w != IntPtr.Zero)
+            {
+                _thumbs.HideNow();
+                BringForDrop(w);
+            }
+            return;
+        }
+        var hit = HitTest(PointToClient(p));
+        if (!ReferenceEquals(hit.Group, _dropGroup))
+        {
+            _dropGroup = hit.Group;
+            _dropSince = DateTime.UtcNow;
+            _dropDone = false;
+            _hover = hit.Group != null ? hit : default;
+            if (_thumbs.Visible && !ReferenceEquals(_thumbs.Group, hit.Group)) _thumbs.HideNow();
+            Invalidate();
+        }
+        if (_dropGroup is not { Windows.Count: > 0 } g || _dropDone || (DateTime.UtcNow - _dropSince).TotalMilliseconds < 500) return;
+        _dropDone = true;
+        if (g.Windows.Count == 1) BringForDrop(g.Windows[0]);
+        else OpenThumbs(g, peek: false); // mehrere Fenster: auf dem Vorschaubild weiter warten
+    }
+
+    /// <summary>Maus hat die Leiste verlassen oder losgelassen. false = noch kurz warten (Weg zu den Vorschaubildern).</summary>
+    public bool DragLeave()
+    {
+        if (_dropLeft == default) _dropLeft = DateTime.UtcNow;
+        if (_thumbs.Visible && (DateTime.UtcNow - _dropLeft).TotalMilliseconds < 400) return false;
+        _dropLeft = default;
+        _dropGroup = null;
+        _hover = default;
+        _thumbs.HideNow();
+        Invalidate();
+        return true;
+    }
+
+    /// <summary>
+    /// Fenster nach vorne holen, ohne das laufende Ziehen zu stören. Windows verweigert den Vordergrund dabei oft –
+    /// zum Ablegen reicht es, wenn das Fenster sichtbar oben liegt.
+    /// </summary>
+    private void BringForDrop(IntPtr h)
+    {
+        if (Native.IsIconic(h)) Native.ShowWindow(h, Native.SW_RESTORE);
+        const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE;
+        if ((Win.ExStyle(h) & Native.WS_EX_TOPMOST) == 0)
+        {
+            Native.SetWindowPos(h, Native.HWND_TOPMOST, 0, 0, 0, 0, flags);
+            Native.SetWindowPos(h, Native.HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+        }
+        Native.SetForegroundWindow(h);
+        _lastForeground = h;
+        Log.Write($"Ziehen über die Leiste: {Win.ExeName(h)} nach vorne geholt");
+    }
+
     private void OnPopupTimer()
     {
         var p = Cursor.Position;
@@ -1575,8 +1683,7 @@ internal sealed class SplitTaskbar : Form
             if (_thumbs.Visible && ReferenceEquals(_thumbs.Group, g)) return;
             if (_thumbs.Visible || (ReferenceEquals(_hoverCandidate, g) && (DateTime.UtcNow - _hoverSince).TotalMilliseconds >= 450))
             {
-                var anchor = RectangleToScreen(g.Bounds) with { Y = Top, Height = 0 };
-                _thumbs.ShowFor(g, g.Windows, g.Icon, anchor, Bounds, _s);
+                OpenThumbs(g, _cfg().PeekPreview);
             }
             else if (!ReferenceEquals(_hoverCandidate, g))
             {

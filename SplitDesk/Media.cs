@@ -78,6 +78,51 @@ internal static class Media
         return n.Length > 0 ? char.ToUpper(n[0]) + n[1..] : n;
     }
 
+    // ---------------- Tasten in der Fenster-Vorschau: Wiedergabe eines bestimmten Programms ----------------
+
+    public sealed record AppSession(string Id, string Title, bool Playing, bool CanPrev, bool CanNext);
+
+    public enum Command { Previous, PlayPause, Next }
+
+    /// <summary>Wiedergabe des Programms, dessen Kennung passt (null = es spielt nichts ab).</summary>
+    public static async Task<AppSession?> ForAppAsync(Func<string, bool> isApp)
+    {
+        try
+        {
+            _mgr ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            var found = _mgr.GetSessions().Where(s => isApp(s.SourceAppUserModelId ?? ""))
+                .Select(s => (session: s, info: s.GetPlaybackInfo()))
+                .Where(s => s.info?.PlaybackStatus is GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
+                    or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused)
+                .OrderByDescending(s => s.info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                .FirstOrDefault();
+            if (found.session == null) return null;
+            string title = "";
+            try { title = (await found.session.TryGetMediaPropertiesAsync())?.Title ?? ""; } catch { }
+            return new AppSession(found.session.SourceAppUserModelId ?? "", title,
+                found.info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
+                found.info.Controls?.IsPreviousEnabled ?? false, found.info.Controls?.IsNextEnabled ?? false);
+        }
+        catch (Exception ex)
+        {
+            Log.WriteLimited("media-app", "Medien eines Programms: " + ex.Message);
+            return null;
+        }
+    }
+
+    public static async Task SendAsync(string id, Command cmd)
+    {
+        try
+        {
+            var s = _mgr?.GetSessions().FirstOrDefault(x => x.SourceAppUserModelId == id);
+            if (s == null) return;
+            if (cmd == Command.Previous) await s.TrySkipPreviousAsync();
+            else if (cmd == Command.Next) await s.TrySkipNextAsync();
+            else await s.TryTogglePlayPauseAsync();
+        }
+        catch (Exception ex) { Log.WriteLimited("media-cmd", "Medien-Taste: " + ex.Message); }
+    }
+
     public static async Task PlayPauseAsync()
     {
         try { if (await Session() is { } s) await s.TryTogglePlayPauseAsync(); } catch { }

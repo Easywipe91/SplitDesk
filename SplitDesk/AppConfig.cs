@@ -29,6 +29,9 @@ internal sealed class AppConfig
     /// <summary>Acrylic-Unschärfe hinter der eigenen Taskleiste.</summary>
     public bool TaskbarBlur { get; set; } = true;
 
+    /// <summary>Fenster groß zeigen, wenn die Maus auf seinem Vorschaubild bleibt.</summary>
+    public bool PeekPreview { get; set; } = true;
+
     /// <summary>Zusätzlich angeheftete Programme (Exe-Pfad oder shell:AppsFolder\AUMID).</summary>
     public List<PinEntry> ExtraPins { get; set; } = new();
 

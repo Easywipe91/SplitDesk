@@ -79,7 +79,7 @@ internal sealed class Layout
     {
         foreach (var left in new[] { true, false })
             foreach (var kind in new[] { SlotKind.Full, SlotKind.ColLeft, SlotKind.ColRight })
-                if (Slot(left, kind) == r) return (left, kind);
+                if (Win.Near(Slot(left, kind), r, 3)) return (left, kind); // der dünne Fensterrahmen ragt etwas über
         return null;
     }
     public Rectangle WorkFor(Point p) => WorkFor(p.X < SplitX);

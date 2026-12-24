@@ -30,7 +30,7 @@ Funktioniert mit jedem breiten Monitor (z. B. 21:9 oder 32:9), die Aufteilung is
 
 **Taskleiste (optional)**
 - Eigene **Taskleiste im Windows-11-Stil** auf beiden Hälften (oder nur einer): durchsichtig, angeheftete Apps,
-  Gruppierung, Vorschaubilder, Tray-Symbole hinter dem Pfeil, Uhr, Kontextmenüs, Symbole per Drag & Drop sortieren
+  Gruppierung, Vorschaubilder (mit großer Vorschau und Musiktasten), Dateien über ein Symbol in ein Fenster ziehen, Tray-Symbole hinter dem Pfeil, Uhr, Kontextmenüs, Symbole per Drag & Drop sortieren
 - Eigenes **Startmenü** (klassischer Stil: angeheftete Apps, alle Programme, Suche, Ordner, Ausschalten) – öffnet über dem angeklickten Startknopf, auch per Win-Taste
 - Eigenes **Lautstärke**-Fenster mit Medien-Steuerung, Lautstärke pro App, Netzwerk-Status und Ausgabegerät; **Kalender** mit Mitteilungen – direkt über der angeklickten Leiste
 - Alternativ bleibt die normale Windows-Taskleiste

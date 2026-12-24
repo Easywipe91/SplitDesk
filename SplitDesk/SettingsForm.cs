@@ -36,6 +36,7 @@ internal sealed class SettingsForm : Form
     private readonly TrackBar _transp = new();
     private readonly Label _transpValue = new();
     private readonly CheckBox _blur = new();
+    private readonly CheckBox _peek = new();
 
     // Programme
     private readonly ListView _rules = new();
@@ -223,6 +224,8 @@ internal sealed class SettingsForm : Form
         Check(p, _blur, L.T("Hintergrund unscharf (Acrylic)", "Blurred background (acrylic)"), 110, 30);
         Check(p, _ownStart, L.T("Eigenes Startmenü (Start-Knopf und Win-Taste)", "Own start menu (Start button and Win key)"), 136, 30);
         Bind(_ownStart, v => _cfg().OwnStartMenu = v);
+        Check(p, _peek, L.T("Fenster groß zeigen, wenn die Maus auf seinem Vorschaubild bleibt", "Show a window at full size while the mouse rests on its preview"), 206, 30);
+        Bind(_peek, v => _cfg().PeekPreview = v);
 
 
         _startIconLabel.Text = L.T("Startknopf:", "Start button:");
@@ -827,7 +830,7 @@ internal sealed class SettingsForm : Form
         bool own = _ownBar.Checked;
         _barSide.Enabled = _barHeight.Enabled = own;
         _barSideLabel.Enabled = _barHeightLabel.Enabled = _barHeightUnit.Enabled = own;
-        _transp.Enabled = _transpLabel.Enabled = _transpValue.Enabled = _blur.Enabled = own;
+        _transp.Enabled = _transpLabel.Enabled = _transpValue.Enabled = _blur.Enabled = _peek.Enabled = own;
         _ownStart.Enabled = own;
         _startShape.Enabled = _startColor.Enabled = _startIconLabel.Enabled = own;
 
@@ -864,6 +867,7 @@ internal sealed class SettingsForm : Form
             _transp.Value = Math.Clamp(cfg.TaskbarTransparency, 0, 100);
             _transpValue.Text = $"{_transp.Value} %";
             _blur.Checked = cfg.TaskbarBlur;
+            _peek.Checked = cfg.PeekPreview;
             _gameSide.SelectedIndex = cfg.GamesOnLeft ? 0 : 1;
             _clip.Checked = cfg.ClipCursorInGames;
             _autostart.Checked = Autostart.IsEnabled;

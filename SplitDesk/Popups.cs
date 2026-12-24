@@ -112,7 +112,87 @@ internal sealed class ThumbnailPopup : AcrylicPopup
     private bool _hoverClose;
     private Rectangle _anchor, _clamp;
 
+    // Tasten für die Musik (nur, wenn das Programm gerade etwas abspielt)
+    private Media.AppSession? _media;
+    private Func<string, bool>? _isApp;
+    private readonly Rectangle[] _buttons = new Rectangle[3];
+    private int _hoverButton = -1;
+    private readonly System.Windows.Forms.Timer _mediaTimer = new() { Interval = 1000 };
+
+    // Große Vorschau
+    private readonly PeekWindow _peek = new();
+    private readonly System.Windows.Forms.Timer _peekTimer = new() { Interval = 500 };
+    private IntPtr _bar;
+    private bool _peekAllowed;
+
+    // Ziehen von Dateien über die Vorschaubilder
+    private DateTime _dragSince;
+
     public object? Group { get; private set; }
+
+    public ThumbnailPopup()
+    {
+        _mediaTimer.Tick += (_, _) => _ = RefreshMedia();
+        _peekTimer.Tick += (_, _) =>
+        {
+            _peekTimer.Stop();
+            if (Visible && _hover >= 0 && _hover < _items.Count) _peek.ShowFor(_items[_hover].Src, _bar);
+        };
+    }
+
+    /// <summary>Vorschau einer App öffnen: mit Tasten für ihre Musik und (wenn erlaubt) großer Vorschau.</summary>
+    public void Open(object group, IReadOnlyList<IntPtr> windows, Bitmap? icon, Rectangle anchor, Rectangle clamp, float s,
+        IntPtr bar, bool peek, Func<string, bool> isApp)
+    {
+        _bar = bar;
+        _peekAllowed = peek;
+        _isApp = isApp;
+        _media = null;
+        ShowFor(group, windows, icon, anchor, clamp, s);
+        if (!Visible) return;
+        _ = RefreshMedia();
+        _mediaTimer.Start();
+    }
+
+    private async Task RefreshMedia()
+    {
+        var (group, isApp) = (Group, _isApp);
+        if (!Visible || group == null || isApp == null) return;
+        var m = await Media.ForAppAsync(isApp);
+        if (!Visible || IsDisposed || !ReferenceEquals(group, Group) || m == _media) return;
+        bool layout = m == null != (_media == null);
+        _media = m;
+        if (layout) ShowFor(group, _items.Select(i => i.Src).ToList(), _icon, _anchor, _clamp, S);
+        else Invalidate();
+    }
+
+    /// <summary>Bei mehreren Fenstern gehören die Tasten zu dem, das den Titel des Stücks trägt.</summary>
+    private int MediaIndex => _media == null ? -1
+        : Math.Max(0, _media.Title.Length == 0 ? 0 : _items.FindIndex(i => i.Title.Contains(_media.Title, StringComparison.CurrentCultureIgnoreCase)));
+
+    /// <summary>Datei wird über die Vorschaubilder gezogen. Gibt das Fenster zurück, auf dem lange genug gewartet wurde.</summary>
+    public IntPtr DragHover(Point screen)
+    {
+        int i = HitIndex(PointToClient(screen), out _);
+        if (i != _hover)
+        {
+            _hover = i;
+            _dragSince = DateTime.UtcNow;
+            Invalidate();
+        }
+        return i >= 0 && (DateTime.UtcNow - _dragSince).TotalMilliseconds >= 500 ? _items[i].Src : IntPtr.Zero;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _mediaTimer.Dispose();
+            _peekTimer.Dispose();
+            _peek.Dispose();
+        }
+        base.Dispose(disposing);
+    }
 
     public void ShowFor(object group, IReadOnlyList<IntPtr> windows, Bitmap? icon, Rectangle anchor, Rectangle clamp, float s)
     {
@@ -125,7 +205,7 @@ internal sealed class ThumbnailPopup : AcrylicPopup
         if (!IsHandleCreated) CreateHandle();
 
         int boxW = R(200), boxH = R(112), pad = R(8), titleH = R(32), gap = R(4);
-        int cellW = boxW + 2 * pad, cellH = titleH + boxH + pad;
+        int cellW = boxW + 2 * pad, cellH = titleH + boxH + pad + (_media != null ? R(34) : 0);
 
         foreach (var h in windows.Take(8))
         {
@@ -171,6 +251,9 @@ internal sealed class ThumbnailPopup : AcrylicPopup
             }
             it.Box = dest;
         }
+        if (MediaIndex is >= 0 and var mi)
+            for (int b = 0; b < 3; b++)
+                _buttons[b] = new Rectangle(_items[mi].Cell.X + (cellW - R(132)) / 2 + b * R(46), _items[mi].Cell.Bottom - R(36), R(40), R(30));
 
         if (!Visible) Show();
         Invalidate();
@@ -188,6 +271,10 @@ internal sealed class ThumbnailPopup : AcrylicPopup
     {
         ClearThumbs();
         Group = null;
+        _mediaTimer.Stop();
+        _media = null;
+        _peekTimer.Stop();
+        _peek.HideNow();
         if (Visible) Hide();
     }
 
@@ -198,6 +285,7 @@ internal sealed class ThumbnailPopup : AcrylicPopup
         _items.Clear();
         _hover = -1;
         _hoverClose = false;
+        _hoverButton = -1;
     }
 
     protected override void PaintContent(Graphics g)
@@ -226,7 +314,21 @@ internal sealed class ThumbnailPopup : AcrylicPopup
                 Txt.Draw(g, "", GlyphFont, white, it.Close, Fx.Center);
             }
         }
+
+        if (_media is not { } m || MediaIndex < 0 || _items.Count == 0) return;
+        using var dim = new SolidBrush(Color.FromArgb(90, 255, 255, 255));
+        using var glyphs = new Font(GlyphFont.FontFamily, MathF.Round(14f * S), GraphicsUnit.Pixel);
+        for (int b = 0; b < 3; b++)
+        {
+            bool on = ButtonEnabled(b);
+            if (b == _hoverButton && on) Fx.FillRound(g, Color.FromArgb(40, 255, 255, 255), _buttons[b], R(4));
+            Txt.Draw(g, b == 0 ? "\uE892" : b == 2 ? "\uE893" : m.Playing ? "\uE769" : "\uE768", glyphs, on ? white : dim, _buttons[b], Fx.Center);
+        }
     }
+
+    private bool ButtonEnabled(int b) => _media is { } m && (b == 1 || (b == 0 ? m.CanPrev : m.CanNext));
+
+    private int ButtonAt(Point p) => _media == null || _items.Count == 0 ? -1 : Array.FindIndex(_buttons, r => r.Contains(p));
 
     private int HitIndex(Point p, out bool close)
     {
@@ -244,19 +346,31 @@ internal sealed class ThumbnailPopup : AcrylicPopup
     {
         base.OnMouseMove(e);
         int i = HitIndex(e.Location, out bool close);
-        if (i != _hover || close != _hoverClose)
+        int button = ButtonAt(e.Location);
+        bool other = i != _hover;
+        if (other || close != _hoverClose || button != _hoverButton)
         {
             _hover = i;
             _hoverClose = close;
+            _hoverButton = button;
             Invalidate();
+        }
+        if (!_peekAllowed || i < 0 || !other) return;
+        if (_peek.Visible) _peek.ShowFor(_items[i].Src, _bar); // schon offen: sofort zum nächsten Fenster wechseln
+        else
+        {
+            _peekTimer.Stop();
+            _peekTimer.Start();
         }
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        _hover = -1;
+        _hover = _hoverButton = -1;
         _hoverClose = false;
+        _peekTimer.Stop();
+        _peek.HideNow();
         Invalidate();
     }
 
@@ -265,6 +379,11 @@ internal sealed class ThumbnailPopup : AcrylicPopup
         base.OnMouseUp(e);
         int i = HitIndex(e.Location, out bool close);
         if (i < 0) return;
+        if (ButtonAt(e.Location) is >= 0 and var b)
+        {
+            if (e.Button == MouseButtons.Left && ButtonEnabled(b) && _media is { } m) _ = Press(m.Id, (Media.Command)b);
+            return;
+        }
         var h = _items[i].Src;
         if (e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && close))
         {
@@ -276,6 +395,13 @@ internal sealed class ThumbnailPopup : AcrylicPopup
             Win.Activate(h);
             HideNow();
         }
+    }
+
+    private async Task Press(string id, Media.Command cmd)
+    {
+        await Media.SendAsync(id, cmd);
+        await Task.Delay(250); // das Programm meldet den neuen Zustand etwas später
+        if (!IsDisposed) await RefreshMedia();
     }
 }
 

@@ -1,3 +1,5 @@
+using System.IO;
+using System.Net.Http;
 using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Net;
@@ -25,6 +27,9 @@ internal static class SmokeTest
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         if (Path.GetFileName(Environment.ProcessPath) == "testapp.exe") { Application.Run(new TestWindow(false, name: "Zweitprogramm")); return 0; } // startet ohne Parameter
         if (args.Contains("--window")) { Application.Run(new TestWindow(false)); return 0; }
+        if (args.Contains("--media")) { Application.Run(new MediaWindow()); return 0; }
+        if (args.Contains("--drop")) { Application.Run(new DropWindow()); return 0; }
+        if (args.Contains("--source")) { Application.Run(new SourceWindow()); return 0; }
         if (args.Contains("--other")) { Application.Run(new TestWindow(false, name: "Drittfenster")); return 0; }
         if (args.Contains("--video")) { Application.Run(new TestWindow(false, video: true)); return 0; }
         if (args.Contains("--game")) { Application.Run(new TestWindow(true)); return 0; }
@@ -45,7 +50,7 @@ internal static class SmokeTest
 
         foreach (var (name, test) in new (string, Action)[]
                  {
-                     ("Start", Start), ("Fenster", Windows), ("Szenen", Scenes), ("Stream Deck", StreamDeck), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Videoplayer", Players), ("Menüs", Menus),
+                     ("Start", Start), ("Fenster", Windows), ("Szenen", Scenes), ("Stream Deck", StreamDeck), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Videoplayer", Players), ("Ränder", Edges), ("Vorschau", Previews), ("Menüs", Menus),
                      ("Zweiter Start", SecondStart), ("Absturzwächter", Watchdog), ("Beenden", Quit),
                      ("Update", Update), ("Update mit falscher Prüfsumme", BadUpdate), ("Rückfall", Rollback),
                  })
@@ -297,7 +302,8 @@ internal static class SmokeTest
                 U.Keys(0x46);
                 Check($"  Vollbild {i}: andere Hälfte schwarz", Until(RightBlack, 10));
                 Check("  Video bleibt auf seiner Hälfte", U.Visible(h).Right <= W / 2 + 1 && IsGreen(W / 4, 40), U.Visible(h));
-                Check("  Kein Streifen am Rand", IsGreen(3, H / 3) && IsGreen(W / 2 - 4, H / 3));
+                Check("  Kein Streifen am Rand", IsGreen(0, H / 3) && IsGreen(W / 2 - 1, H / 3) && IsGreen(W / 4, 0) && IsGreen(W / 4, H - 1),
+                    $"{Pixel(0, H / 3)} {Pixel(W / 2 - 1, H / 3)} {Pixel(W / 4, 0)} {Pixel(W / 4, H - 1)}");
                 Check("  Volle Höhe, Leiste dahinter", Until(() => IsGreen(W / 4, H - 6) && IsGreen(60, H - 6), 3), U.Visible(h));
                 Shot($"{name}_vollbild{i}");
                 U.Keys(0x46);
@@ -532,6 +538,166 @@ internal static class SmokeTest
         Check("Neustart", Until(BarsVisible, 20));
         Thread.Sleep(1500);
         OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
+    }
+
+    /// <summary>Am Rand angedockter Fenster darf kein Desktop durchscheinen (dünner Rahmen und runde Ecken von Windows 11).</summary>
+    private static void Edges()
+    {
+        KillWindows();
+        MinimizeAll();
+        var a = OpenWindow("--window", "SmokeTest.exe", "Testfenster");
+        U.Keys(0x11, 0x12, 0x25);
+        Thread.Sleep(1200);
+        U.SetCursorPos(W * 3 / 4, H / 3);
+        using var bmp = new Bitmap(W / 2 + 8, H);
+        using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(0, 0, 0, 0, bmp.Size);
+        int mid = H / 2, bot = H - BarH - 1;
+        string C(int x, int y) => bmp.GetPixel(x, y).ToString()[6..];
+        Console.WriteLine($"         {U.Rect(a)} sichtbar {U.Visible(a)}");
+        Console.WriteLine("         links  " + string.Join(" ", Enumerable.Range(0, 4).Select(i => C(i, mid))));
+        Console.WriteLine("         rechts " + string.Join(" ", Enumerable.Range(W / 2 - 4, 7).Select(i => C(i, mid))));
+        Console.WriteLine("         oben   " + string.Join(" ", Enumerable.Range(0, 4).Select(i => C(W / 4, i))));
+        Console.WriteLine("         unten  " + string.Join(" ", Enumerable.Range(bot - 3, 5).Select(i => C(W / 4, i))));
+        Console.WriteLine("         Ecke   " + string.Join(" ", Enumerable.Range(0, 6).Select(i => C(i, bot - i))));
+        bool Steel(int x, int y) => bmp.GetPixel(x, y) is { R: 70, G: 130, B: 180 };
+        Check("Links bis zum Rand", Steel(0, mid));
+        Check("Rechts bis zur Mitte", Steel(W / 2 - 1, mid));
+        Check("Unten bis zur Leiste", Steel(W / 4, bot));
+        Check("Ecke nicht abgerundet", Steel(0, bot));
+        Shot("raender");
+        U.Keys(0x11, 0x12, 0x27); // auf die rechte Hälfte
+        Thread.Sleep(900);
+        Check("Rechte Hälfte ebenso", Pixel(W / 2, mid) is { R: 70, G: 130, B: 180 } && Pixel(W - 1, mid) is { R: 70, G: 130, B: 180 }, U.Visible(a));
+    }
+
+    /// <summary>Große Vorschau, Musiktasten und Dateien über die Leiste ziehen.</summary>
+    private static void Previews()
+    {
+        KillWindows();
+        MinimizeAll();
+        // Große Vorschau eines minimierten Fensters
+        var a = OpenWindow("--window", "SmokeTest.exe", "Testfenster");
+        U.SetWindowPos(a, IntPtr.Zero, 200, 150, 700, 500, 0x14);
+        Thread.Sleep(500);
+        U.ShowWindow(a, 6);
+        bool Steel() => Pixel(500, 350) is { R: 70, G: 130, B: 180 };
+        Check("Fenster minimiert", Until(() => !Steel(), 3));
+        Check("Testfenster in der Leiste", Until(() => LastBar().Contains("g:smoketest.exe="), 6));
+        var icon = Pos("g:smoketest.exe");
+        Hover(icon);
+        Check("Vorschaubild erscheint", Until(() => Popup(150, 120) != IntPtr.Zero, 4));
+        Check("  noch keine große Vorschau", !Steel());
+        var r = U.Rect(Popup(150, 120));
+        Hover(new Point(r.X + r.Width / 2, r.Y + r.Height / 2));
+        Check("Große Vorschau", Until(Steel, 3));
+        Shot("grosse_vorschau");
+        Check("  Fenster bleibt minimiert", U.IsIconic(a));
+        Hover(new Point(W * 3 / 4, H / 3));
+        Check("  verschwindet wieder", Until(() => !Steel() && Popup(150, 120) == IntPtr.Zero, 3));
+
+        // Musiktasten
+        var m = OpenWindow("--media", "testapp2.exe", "Musik");
+        Thread.Sleep(1500);
+        Hover(Pos("g:testapp2.exe"));
+        Check("Vorschau des Players", Until(() => Popup(150, 120) != IntPtr.Zero, 4));
+        Thread.Sleep(1200);
+        r = U.Rect(Popup(150, 120));
+        Check("  mit Tasten", r.Height > 175, r);
+        Shot("musiktasten");
+        Hover(new Point(r.X + r.Width / 2, r.Bottom - 24));
+        U.Click();
+        Check("Pause kommt an", Until(() => U.Title(m).Contains("Pause"), 5), U.Title(m));
+        Hover(new Point(r.X + r.Width / 2 + 46, r.Bottom - 24));
+        U.Click();
+        Check("Weiter kommt an", Until(() => U.Title(m).Contains("Next"), 5), U.Title(m));
+        Hover(new Point(W * 3 / 4, H / 3));
+        Kill("testapp2");
+        Thread.Sleep(800);
+
+        // Datei über ein Symbol ziehen: verdecktes bzw. minimiertes Fenster kommt nach vorne und nimmt sie an
+        var target = OpenWindow("--drop", "testapp2.exe", "Ablage");
+        U.SetWindowPos(target, IntPtr.Zero, 200, 150, 700, 500, 0x14);
+        U.ShowWindow(target, 6);
+        var source = OpenWindow("--source", "SmokeTest.exe", "Quelle");
+        U.SetWindowPos(source, IntPtr.Zero, W / 2 + 100, 150, 500, 300, 0x14);
+        Focus(source);
+        Drag(new Point(W / 2 + 300, 320), Pos("g:testapp2.exe"), target, new Point(500, 400));
+        Check("Fenster kommt beim Ziehen nach vorne", !U.IsIconic(target));
+        Check("Datei angenommen", Until(() => U.Title(target).Contains("abgelegt"), 3), U.Title(target));
+        Shot("abgelegt");
+
+        // Das Gleiche mit dem echten Explorer
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "ziehtest")).FullName;
+        File.WriteAllText(Path.Combine(dir, "probe.txt"), "x");
+        U.ShowWindow(target, 6);
+        Process.Start("explorer.exe", dir)?.Dispose();
+        IntPtr ex = IntPtr.Zero;
+        Check("Explorer offen", Until(() => (ex = U.TopWindows().FirstOrDefault(h => U.ClassName(h) == "CabinetWClass" && U.Title(h).Contains("ziehtest"))) != IntPtr.Zero, 15));
+        U.SetWindowPos(ex, IntPtr.Zero, W / 2 + 40, 60, 860, 600, 0x14);
+        Thread.Sleep(2500);
+        var file = System.Windows.Automation.AutomationElement.FromHandle(ex).FindFirst(System.Windows.Automation.TreeScope.Descendants,
+            new System.Windows.Automation.OrCondition(
+                new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.NameProperty, "probe.txt"),
+                new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.NameProperty, "probe")));
+        Check("Datei im Explorer gefunden", file != null);
+        if (file != null)
+        {
+            var b = file.Current.BoundingRectangle;
+            Focus(ex);
+            Drag(new Point((int)b.X + 30, (int)(b.Y + b.Height / 2)), Pos("g:testapp2.exe"), target, new Point(500, 400));
+            Check("  Fenster kommt nach vorne", !U.IsIconic(target));
+            Check("  Datei angenommen", Until(() => U.Title(target).Contains("2 abgelegt"), 3), U.Title(target));
+        }
+        Shot("explorer");
+        U.PostMessage(ex, 0x10, IntPtr.Zero, IntPtr.Zero);
+
+        // Fenster über die Leiste schieben oder Text markieren darf nichts auslösen
+        U.ShowWindow(target, 6);
+        Focus(source);
+        var s = U.Rect(source);
+        U.SetCursorPos(s.X + 150, s.Y + 12);
+        U.Button(true);
+        Glide(new Point(s.X + 150, s.Y + 12), Pos("g:testapp2.exe"));
+        Thread.Sleep(1200);
+        Check("Fenster ziehen löst nichts aus", U.IsIconic(target));
+        Glide(Pos("g:testapp2.exe"), new Point(W * 3 / 4, H / 3));
+        U.Button(false);
+        KillWindows();
+        OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
+    }
+
+    private static void Hover(Point p)
+    {
+        U.SetCursorPos(p);
+        U.Move(1);
+        Thread.Sleep(60);
+        U.Move(-1);
+    }
+
+    private static void Glide(Point from, Point to)
+    {
+        for (int i = 1; i <= 20; i++)
+        {
+            U.SetCursorPos(from.X + (to.X - from.X) * i / 20, from.Y + (to.Y - from.Y) * i / 20);
+            U.Move(0);
+            Thread.Sleep(25);
+        }
+    }
+
+    private static void Drag(Point from, Point icon, IntPtr target, Point drop)
+    {
+        U.SetCursorPos(from);
+        Thread.Sleep(200);
+        U.Button(true);
+        Thread.Sleep(200);
+        Glide(from, new Point(from.X + 40, from.Y + 40));
+        Glide(new Point(from.X + 40, from.Y + 40), icon);
+        Until(() => !U.IsIconic(target), 4);
+        Thread.Sleep(300);
+        Glide(icon, drop);
+        Thread.Sleep(300);
+        U.Button(false);
+        Thread.Sleep(300);
     }
 
     private static void Menus()
@@ -846,6 +1012,65 @@ internal sealed class TestWindow : Form
     }
 }
 
+/// <summary>Meldet sich bei Windows als Musik-Player an und zeigt gedrückte Medientasten im Titel.</summary>
+internal sealed class MediaWindow : Form
+{
+    private Windows.Media.SystemMediaTransportControls? _smtc;
+
+    public MediaWindow()
+    {
+        Text = "Musik";
+        StartPosition = FormStartPosition.Manual;
+        Bounds = new Rectangle(1100, 200, 600, 400);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        _smtc = Windows.Media.SystemMediaTransportControlsInterop.GetForWindow(Handle);
+        _smtc.IsEnabled = _smtc.IsPlayEnabled = _smtc.IsPauseEnabled = _smtc.IsNextEnabled = true;
+        _smtc.DisplayUpdater.Type = Windows.Media.MediaPlaybackType.Music;
+        _smtc.DisplayUpdater.MusicProperties.Title = "Testlied";
+        _smtc.DisplayUpdater.Update();
+        _smtc.PlaybackStatus = Windows.Media.MediaPlaybackStatus.Playing;
+        _smtc.ButtonPressed += (s, a) => BeginInvoke(() =>
+        {
+            Text = "Musik " + a.Button;
+            if (a.Button == Windows.Media.SystemMediaTransportControlsButton.Pause) s.PlaybackStatus = Windows.Media.MediaPlaybackStatus.Paused;
+        });
+    }
+}
+
+internal sealed class DropWindow : Form
+{
+    private int _n;
+
+    public DropWindow()
+    {
+        Text = "Ablage";
+        AllowDrop = true;
+        StartPosition = FormStartPosition.Manual;
+        Bounds = new Rectangle(200, 150, 700, 500);
+        DragEnter += (_, e) => e.Effect = DragDropEffects.Copy;
+        DragDrop += (_, e) => { if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true) Text = $"Ablage {++_n} abgelegt"; };
+    }
+}
+
+internal sealed class SourceWindow : Form
+{
+    public SourceWindow()
+    {
+        Text = "Quelle";
+        StartPosition = FormStartPosition.Manual;
+        Bounds = new Rectangle(1000, 150, 500, 300);
+        MouseMove += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                DoDragDrop(new DataObject(DataFormats.FileDrop, new[] { Environment.ProcessPath! }), DragDropEffects.Copy);
+        };
+    }
+}
+
 /// <summary>Stellt die Stream-Deck-Software nach: nimmt das Plugin an und merkt sich, was es schickt.</summary>
 internal sealed class FakeDeck : IDisposable
 {
@@ -992,6 +1217,9 @@ internal static class U
     private static uint Ext(byte k) => k is >= 0x25 and <= 0x28 or 0x5B ? 1u : 0u;
 
     public static void Type(string text) { foreach (var c in text.ToUpperInvariant()) { Keys((byte)c); Thread.Sleep(40); } }
+
+    public static void Move(int dx) => mouse_event(1, dx, 0, 0, UIntPtr.Zero);
+    public static void Button(bool down) => mouse_event(down ? 2u : 4u, 0, 0, 0, UIntPtr.Zero);
 
     public static void Click(bool right = false)
     {

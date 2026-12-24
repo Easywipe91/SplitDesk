@@ -209,6 +209,7 @@ internal sealed class ZoneManager : IDisposable
         bool retry = false, fights = false;
         try
         {
+            MakePlain(h);
             int stable = 0, captioned = 0;
             for (int i = 0; i < 60 && stable < 6; i++)
             {
@@ -452,6 +453,7 @@ internal sealed class ZoneManager : IDisposable
             }
             if (++_insideSeen < 2) return; // kurze Fehlmessung beim Umschalten ausschließen
             _insideSeen = 0;
+            MakePlain(c);
             Win.SnapTo(c, half);
             _stretched[c] = (left, work, half);
             Log.Write($"Vollbild im Fenster: {Win.ExeName(c)} volle Höhe → {Win.VisibleRect(c)}");
@@ -505,7 +507,7 @@ internal sealed class ZoneManager : IDisposable
             if (!_zoneOf.TryGetValue(h, out var now) || now != zone) return; // inzwischen anders angeordnet
             var r = Win.VisibleRect(h);
             if (Math.Abs(r.X - zone.X) > 60 || Math.Abs(r.Right - zone.Right) > 60 || Math.Abs(r.Y - zone.Y) > 60) return; // selbst verschoben
-            if (r == zone) continue;
+            if (Win.Near(r, zone, 3)) continue;
             Win.SnapTo(h, zone);
             Log.Write($"Einpassen nach Vollbild: {Win.ExeName(h)} {r} → {Win.VisibleRect(h)}");
         }
@@ -1149,6 +1151,7 @@ internal sealed class ZoneManager : IDisposable
         if (!IsDocked(h))
             _original[h] = originalRect ?? (Native.IsZoomed(h) ? NormalRect(h) : Win.Rect(h));
 
+        MakePlain(h);
         SetNormal(h, target);
         Win.SnapTo(h, target); // unsichtbare Ränder ausgleichen
         _zoneOf[h] = target;
@@ -1200,12 +1203,54 @@ internal sealed class ZoneManager : IDisposable
         }, Scale);
     }
 
+    // ---------------- Ränder ----------------
+
+    private readonly HashSet<IntPtr> _plain = new(); // Fenster ohne Rahmen und runde Ecken
+
+    private void MakePlain(IntPtr h)
+    {
+        if (!_plain.Add(h)) return;
+        if (!Fx.PlainEdges(h, true)) Log.WriteLimited("edges", $"Rahmen entfernen geht nicht: {Win.ExeName(h)}");
+    }
+
+    /// <summary>Fenster, die nicht mehr angedockt sind, bekommen Rahmen und runde Ecken zurück.</summary>
+    public void RestoreEdges(bool all = false)
+    {
+        foreach (var h in _plain.ToList())
+        {
+            if (!Native.IsWindow(h)) { _plain.Remove(h); continue; }
+            if (!all && (Native.IsIconic(h) || IsDocked(h) || _halfFull.ContainsKey(h) || _stretched.ContainsKey(h))) continue;
+            _plain.Remove(h);
+            Fx.PlainEdges(h, false);
+        }
+    }
+
+    /// <summary>
+    /// Fenster, die schon genau auf einem Platz liegen (vor dem Start von SplitDesk angedockt oder vom Programm selbst
+    /// dorthin gelegt), ebenfalls lückenlos einpassen.
+    /// </summary>
+    public void AdoptPlaced()
+    {
+        if ((Native.GetAsyncKeyState(0x01) & 0x8000) != 0) return; // wird vielleicht gerade verschoben
+        foreach (var h in Win.AppWindows())
+        {
+            if (_plain.Contains(h) || _busy.Contains(h) || _halfFull.ContainsKey(h) || !Native.IsWindow(h) || Native.IsIconic(h) || Native.IsZoomed(h)
+                || _layout().SlotOf(Win.VisibleRect(h)) is not { } slot || _games.IsGameWindow(h) || !IsEligible(h)) continue;
+            var zone = _layout().Slot(slot.leftHalf, slot.kind);
+            MakePlain(h);
+            Win.SnapTo(h, zone);
+            _zoneOf[h] = zone;
+            _slotOf[h] = (slot.leftHalf, slot.kind);
+        }
+    }
+
     private void Undock(IntPtr h, Rectangle original)
     {
         _zoneOf.Remove(h);
         _slotOf.Remove(h);
         _original.Remove(h);
         SetNormal(h, original);
+        RestoreEdges();
     }
 
     private bool IsDocked(IntPtr h) =>
@@ -1318,6 +1363,7 @@ internal sealed class ZoneManager : IDisposable
         if (_showHook != IntPtr.Zero) Native.UnhookWinEvent(_showHook);
         _dragTimer.Stop();
         _insideTimer.Dispose();
+        RestoreEdges(all: true);
         foreach (var (h, s) in _stretched) // beim Beenden nicht zu hoch zurücklassen
             if (Native.IsWindow(h) && !Native.IsIconic(h) && Win.Near(Win.VisibleRect(h), s.set, Tolerance)) Win.SnapTo(h, s.back);
         _preview.Dispose();

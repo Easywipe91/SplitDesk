@@ -21,6 +21,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly SceneManager _scenes;
     private readonly SceneToast _toast = new();
     private readonly ScenePipe _pipe;
+    private readonly DragWatch _dragWatch;
     private readonly ZoneManager _zones;
     private readonly NotifyIcon _tray;
     private SettingsForm? _settings;
@@ -76,6 +77,7 @@ internal sealed class TrayApp : ApplicationContext
             _toast.Report(L.T($"Szene „{s.Name}“", $"Scene \"{s.Name}\""), text, percent, done, _layout.WorkFor(Cursor.Position), scale);
         };
         PublishScenes();
+        _dragWatch = new DragWatch(Bars.ToArray());
         _ = Task.Run(DeckPlugin.Refresh);
         _games.GameForegroundChanged += (cover, h) =>
         {
@@ -564,6 +566,8 @@ internal sealed class TrayApp : ApplicationContext
             if (_tickCount % 4 == 0)
             {
                 _zones.Prune();
+                _zones.RestoreEdges();
+                if (!game) _zones.AdoptPlaced();
                 Badges.Prune();
                 Win.PruneCache();
             }
@@ -948,6 +952,7 @@ internal sealed class TrayApp : ApplicationContext
         try { _exitWait?.Unregister(null); } catch { }
         try { _blackout?.Dispose(); } catch { }
         try { _pipe?.Dispose(); } catch { }
+        try { _dragWatch?.Dispose(); } catch { }
         try { _toast.Dispose(); } catch { }
         try { _games?.Dispose(); } catch { }
         try { _keys?.Dispose(); } catch { }

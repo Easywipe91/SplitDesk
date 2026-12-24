@@ -56,6 +56,19 @@ internal static class Fx
     }
 
     /// <summary>Dunkler Modus + abgerundete Ecken (Windows 11).</summary>
+    /// <summary>
+    /// Fenster ohne den dünnen Windows-11-Rahmen und ohne runde Ecken (sonst scheint dort der Desktop durch) –
+    /// so sehen auch echte maximierte Fenster aus. false = wieder wie von Windows vorgesehen.
+    /// </summary>
+    public static bool PlainEdges(IntPtr hwnd, bool on)
+    {
+        int corner = on ? 1 : 0;             // DWMWCP_DONOTROUND / DEFAULT
+        int border = on ? -2 : -1;           // DWMWA_COLOR_NONE / DEFAULT
+        int a = DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));
+        int b = DwmSetWindowAttribute(hwnd, 34, ref border, sizeof(int)); // DWMWA_BORDER_COLOR
+        return a == 0 && b == 0;
+    }
+
     public static void DarkRounded(IntPtr hwnd, bool rounded)
     {
         int dark = 1;

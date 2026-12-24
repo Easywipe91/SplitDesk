@@ -177,12 +177,32 @@ internal static class Win
         return true;
     }
 
-    /// <summary>Positioniert ein Fenster so, dass sein sichtbarer Rahmen genau "target" füllt.</summary>
+    /// <summary>Inhalt des Fensters (ohne Rahmen und Titelleiste) in Bildschirmkoordinaten.</summary>
+    private static Rectangle ClientRect(IntPtr h)
+    {
+        var p = new Point();
+        return GetClientRect(h, out var c) && ClientToScreen(h, ref p)
+            ? new Rectangle(p.X, p.Y, c.ToRectangle().Width, c.ToRectangle().Height)
+            : Rectangle.Empty;
+    }
+
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out Native.RECT r);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h, ref Point p);
+
+    /// <summary>Positioniert ein Fenster so, dass es "target" ohne Lücke am Rand füllt.</summary>
     public static void SnapTo(IntPtr h, Rectangle target)
     {
         var wr = Rect(h);
         var fr = VisibleRect(h);
         int l = fr.Left - wr.Left, t = fr.Top - wr.Top, r = wr.Right - fr.Right, b = wr.Bottom - fr.Bottom;
+        // Zwischen sichtbarem Rand und Inhalt liegt der dünne Windows-Rahmen (1–2 Pixel, je nach Skalierung). Er ist
+        // durchsichtig – das Fenster um ihn größer machen, damit der Inhalt genau bis an die Kante reicht.
+        var inner = ClientRect(h);
+        static int Line(int gap) => gap is >= 1 and <= 3 ? gap : 0;
+        l += Line(inner.Left - fr.Left);
+        t += Line(inner.Top - fr.Top);
+        r += Line(fr.Right - inner.Right);
+        b += Line(fr.Bottom - inner.Bottom);
         Native.SetWindowPos(h, IntPtr.Zero,
             target.Left - l, target.Top - t,
             target.Width + l + r, target.Height + t + b,
