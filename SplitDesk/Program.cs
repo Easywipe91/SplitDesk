@@ -42,6 +42,7 @@ internal static class Program
             if (cfg.HideWindowsTaskbar) TaskbarHider.EmergencyRestore();
         }
         catch { }
+        DeckPlugin.Remove();
         try { Autostart.Set(false); } catch { } // entfernt auch die geplante Aufgabe (fragt nach Adminrechten)
     }
 
@@ -104,6 +105,29 @@ internal static class Program
         if (args.Any(a => a.Equals("--quit", StringComparison.OrdinalIgnoreCase)))
         {
             Quit();
+            return;
+        }
+
+        // Szene aufrufen oder speichern (Verknüpfungen, Streamer.bot …): an die laufende Instanz weitergeben
+        string? ValueOf(string name)
+        {
+            int i = Array.FindIndex(args, a => a.Equals(name, StringComparison.OrdinalIgnoreCase));
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        }
+        if (ValueOf("--scene") is { } applyScene)
+        {
+            Environment.ExitCode = ScenePipe.Send("apply", applyScene) ? 0 : 1;
+            return;
+        }
+        if (ValueOf("--save-scene") is { } saveScene)
+        {
+            Environment.ExitCode = ScenePipe.Send("save", saveScene) ? 0 : 1;
+            return;
+        }
+        if (args.Any(a => a.Equals("--install-streamdeck", StringComparison.OrdinalIgnoreCase)))
+        {
+            try { DeckPlugin.Install(); }
+            catch (Exception ex) { Log.Write("Stream-Deck-Plugin: " + ex.Message); Environment.ExitCode = 1; }
             return;
         }
 

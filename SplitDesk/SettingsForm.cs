@@ -92,6 +92,8 @@ internal sealed class SettingsForm : Form
     /// <summary>Gesicherte Einstellungen sollen übernommen werden.</summary>
     public event Action<AppConfig>? ImportRequested;
 
+    public SceneTab Scenes { get; }
+
     /// <summary>"Jetzt prüfen" wurde geklickt.</summary>
     public event Action? UpdateCheckRequested;
 
@@ -117,8 +119,9 @@ internal sealed class SettingsForm : Form
         BuildTaskbar(Page(tabs, L.T("Taskleiste", "Taskbar")));
         BuildStats(Page(tabs, L.T("System", "System")));
         BuildRules(Page(tabs, L.T("Programme", "Programs")));
+        Scenes = new SceneTab(Page(tabs, L.T("Szenen", "Scenes")), cfg);
         BuildGames(Page(tabs, L.T("Spiele", "Games")));
-        BuildKeys(Page(tabs, L.T("Tastenkürzel", "Shortcuts")));
+        BuildKeys(Page(tabs, L.T("Kürzel", "Shortcuts")));
 
         // ---- Unten (immer sichtbar) ----
         _autostart.Text = L.T("Mit Windows starten (im Hintergrund)", "Start with Windows (in background)");
@@ -435,6 +438,7 @@ internal sealed class SettingsForm : Form
                      (L.T("Strg+Alt+↓", "Ctrl+Alt+↓"), L.T("Ursprüngliche Größe wiederherstellen", "Restore original size")),
                      (L.T("Strg+Alt+G", "Ctrl+Alt+G"), L.T("Aktives Programm als Spiel speichern / entfernen", "Save / remove active program as game")),
                      (L.T("Strg+Alt+C", "Ctrl+Alt+C"), L.T("Maus im Spiel festhalten an / aus", "Keep mouse in game on / off")),
+                     (L.T("Strg+Alt+F1 … F9", "Ctrl+Alt+F1 … F9"), L.T("Szene aufrufen (unter „Szenen“ festlegen)", "Open a scene (set it under \"Scenes\")")),
                      ("Win+1 … Win+9", L.T("App an Position 1–9 (eigene Taskleiste)", "App at position 1–9 (own taskbar)")),
                  })
             keys.Items.Add(new ListViewItem(new[] { k, a }));
@@ -867,6 +871,7 @@ internal sealed class SettingsForm : Form
             _fastStart.Enabled = _autostart.Checked;
             _autoUpdate.Checked = cfg.AutoUpdate;
             ReloadGames();
+            Scenes.Reload();
             ReloadRules(SelectedRule());
             UpdateEnabled();
         }

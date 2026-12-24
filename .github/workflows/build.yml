@@ -15,6 +15,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      # Stream-Deck-Plugin: wird in die SplitDesk.exe eingebettet
+      - name: Stream-Deck-Plugin
+        run: dotnet publish streamdeck/SplitDeskDeck.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out-deck
       - name: Publish
         run: dotnet publish SplitDesk/SplitDesk.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out
       - name: Installer

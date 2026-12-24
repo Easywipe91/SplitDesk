@@ -18,6 +18,9 @@ internal sealed class TrayApp : ApplicationContext
     private readonly GameManager _games;
     private int _statsBusy;
     private readonly Blackout _blackout;
+    private readonly SceneManager _scenes;
+    private readonly SceneToast _toast = new();
+    private readonly ScenePipe _pipe;
     private readonly ZoneManager _zones;
     private readonly NotifyIcon _tray;
     private SettingsForm? _settings;
@@ -64,6 +67,16 @@ internal sealed class TrayApp : ApplicationContext
         // Spiel/Vollbild im Vordergrund: nur die Leiste auf dessen Hälfte geht dahinter
         _games.CoverCheck = h => _zones.IsHalfFullscreen(h);
         _blackout = new Blackout(() => _cfg, _zones.EmptyHalfBesideFullscreen);
+        _scenes = new SceneManager(() => _cfg, () => _layout, _zones);
+        _pipe = new ScenePipe((cmd, scene) => { try { _bar.BeginInvoke(new Action(() => SceneCommand(cmd, scene))); } catch { } });
+        _scenes.Changed += PublishScenes;
+        _scenes.Progress += (s, text, percent, done) =>
+        {
+            float scale = Native.GetDpiForWindow(_bar.Handle) / 96f;
+            _toast.Report(L.T($"Szene „{s.Name}“", $"Scene \"{s.Name}\""), text, percent, done, _layout.WorkFor(Cursor.Position), scale);
+        };
+        PublishScenes();
+        _ = Task.Run(DeckPlugin.Refresh);
         _games.GameForegroundChanged += (cover, h) =>
         {
             _coverWindow = cover && !_zones.IsHalfFullscreen(h) ? h : IntPtr.Zero;
@@ -109,6 +122,7 @@ internal sealed class TrayApp : ApplicationContext
         _tray.DoubleClick += (_, _) => ShowSettings();
 
         RegisterHotkeys();
+        RegisterSceneHotkeys();
         _zones.DockExistingMaximized();
         _zones.ApplyRules(); // Programme mit fester Hälfte (auch nach einem Neustart)
 
@@ -360,8 +374,18 @@ internal sealed class TrayApp : ApplicationContext
                 ApplyNewLayout();
                 foreach (var bar in Bars) bar.ReloadPinsNow();
                 _zones.ApplyRules();
+                PublishScenes();
                 _settings?.LoadFromConfig();
                 Balloon("SplitDesk", L.T("Einstellungen geladen", "Settings loaded"));
+            };
+            _settings.Scenes.SaveRequested += name => _scenes.Save(name);
+            _settings.Scenes.UpdateRequested += _scenes.Capture;
+            _settings.Scenes.ApplyRequested += scene => _ = _scenes.Apply(scene);
+            _settings.Scenes.Changed += () =>
+            {
+                _cfg.Save();
+                RegisterSceneHotkeys();
+                _pipe.Publish(_scenes, _cfg.Scenes);
             };
             _settings.RuleChanged += exe =>
             {
@@ -751,8 +775,81 @@ internal sealed class TrayApp : ApplicationContext
         }
     }
 
+    // ---------------- Szenen ----------------
+
+    private const int SceneHotkeyBase = 200;
+    private string _sceneKeys = "";
+
+    /// <summary>Strg+Alt+F1 … F9 für die Szenen belegen, die eins haben (nur bei Änderungen).</summary>
+    private void RegisterSceneHotkeys()
+    {
+        var keys = _cfg.Scenes.Where(s => s.Hotkey is >= 1 and <= 9).Select(s => s.Hotkey).Distinct().Order().ToList();
+        var signature = string.Join(",", keys);
+        if (signature == _sceneKeys) return;
+        _sceneKeys = signature;
+        foreach (var id in _registeredHotkeys.Where(i => i > SceneHotkeyBase).ToList())
+        {
+            Native.UnregisterHotKey(_bar.Handle, id);
+            _registeredHotkeys.Remove(id);
+        }
+        foreach (int n in keys)
+        {
+            if (Native.RegisterHotKey(_bar.Handle, SceneHotkeyBase + n, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, (uint)Keys.F1 + (uint)n - 1))
+                _registeredHotkeys.Add(SceneHotkeyBase + n);
+            else
+                Balloon(L.T("Tastenkürzel belegt", "Shortcut in use"), SceneTab.HotkeyName(n) + L.T(" wird schon von einem anderen Programm benutzt.", " is already used by another program."));
+        }
+    }
+
+    private void PublishScenes()
+    {
+        RegisterSceneHotkeys();
+        _pipe.Publish(_scenes, _cfg.Scenes);
+        if (_settings is { Visible: true } && _scenes.RunningId == null) _settings.Scenes.Reload();
+    }
+
+    /// <summary>Vom Stream Deck oder der Befehlszeile.</summary>
+    private void SceneCommand(string cmd, string name)
+    {
+        if (_cleanedUp) return;
+        if (cmd == "save" && name.Trim().Length > 0) _scenes.Save(name);
+        else if (cmd == "apply")
+        {
+            if (_scenes.Find(name) is { } scene) _ = _scenes.Apply(scene);
+            else Balloon("SplitDesk", L.T($"Szene „{name}“ gibt es nicht.", $"There is no scene \"{name}\"."));
+        }
+    }
+
+    /// <summary>Menü am Tray-Symbol: Szene aufrufen oder die jetzige Anordnung speichern.</summary>
+    private void FillSceneMenu(ToolStripMenuItem menu)
+    {
+        while (menu.DropDownItems.Count > 0) menu.DropDownItems[0].Dispose();
+        foreach (var s in _cfg.Scenes)
+        {
+            var scene = s;
+            menu.DropDownItems.Add(new ToolStripMenuItem(s.Name.Replace("&", "&&"), null, (_, _) => _ = _scenes.Apply(scene))
+            {
+                Checked = _scenes.ActiveId == s.Id,
+                ShortcutKeyDisplayString = s.Hotkey > 0 ? SceneTab.HotkeyName(s.Hotkey) : null,
+            });
+        }
+        if (_cfg.Scenes.Count > 0) menu.DropDownItems.Add(new ToolStripSeparator());
+        menu.DropDownItems.Add(L.T("Jetzige Anordnung speichern …", "Save current arrangement …"), null, (_, _) => _bar.BeginInvoke(new Action(() =>
+        {
+            var name = SceneTab.Ask(null, L.T("Name der Szene (gleicher Name = überschreiben):", "Name of the scene (same name = overwrite):"), "");
+            if (name == null) return;
+            var scene = _scenes.Save(name);
+            Balloon("SplitDesk", L.T($"Szene „{scene.Name}“ gespeichert ({scene.Windows.Count} Fenster).", $"Scene \"{scene.Name}\" saved ({scene.Windows.Count} windows)."));
+        })));
+    }
+
     private void OnHotkey(int id)
     {
+        if (id is > SceneHotkeyBase and <= SceneHotkeyBase + 9)
+        {
+            if (_cfg.Scenes.FirstOrDefault(s => s.Hotkey == id - SceneHotkeyBase) is { } scene) _ = _scenes.Apply(scene);
+            return;
+        }
         if (id is > 100 and <= 109)
         {
             if (!_cfg.HideWindowsTaskbar) return;
@@ -809,12 +906,19 @@ internal sealed class TrayApp : ApplicationContext
         var settings = new ToolStripMenuItem(L.T("Einstellungen …", "Settings …"), null, (_, _) => ShowSettings());
         settings.Font = new Font(settings.Font, FontStyle.Bold);
         menu.Items.Add(settings);
+        var scenes = new ToolStripMenuItem(L.T("Szenen", "Scenes"));
+        scenes.DropDownItems.Add("-"); // damit der Pfeil erscheint; gefüllt wird beim Öffnen
+        menu.Items.Add(scenes);
         menu.Items.Add(L.T("Konfigurationsdatei öffnen", "Open config file"), null, (_, _) => OpenConfig());
-        menu.Items.Add(L.T("Windows-Taskleiste kurz zeigen", "Show Windows taskbar briefly"), null, (_, _) => _hider.SetTemporarilyShown(true));
+        var bar = menu.Items.Add(L.T("Windows-Taskleiste kurz zeigen", "Show Windows taskbar briefly"), null, (_, _) => _hider.SetTemporarilyShown(true));
         menu.Items.Add(L.T("Fehlerbericht erstellen", "Create error report"), null, (_, _) => CreateReport());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(L.T("Beenden", "Exit"), null, (_, _) => ExitThread());
-        menu.Opening += (_, _) => menu.Items[2].Visible = _cfg.HideWindowsTaskbar;
+        menu.Opening += (_, _) =>
+        {
+            bar.Visible = _cfg.HideWindowsTaskbar;
+            FillSceneMenu(scenes);
+        };
         return menu;
     }
 
@@ -843,6 +947,8 @@ internal sealed class TrayApp : ApplicationContext
         try { _showWait?.Unregister(null); } catch { }
         try { _exitWait?.Unregister(null); } catch { }
         try { _blackout?.Dispose(); } catch { }
+        try { _pipe?.Dispose(); } catch { }
+        try { _toast.Dispose(); } catch { }
         try { _games?.Dispose(); } catch { }
         try { _keys?.Dispose(); } catch { }
         try { _zones?.Dispose(); } catch { }

@@ -23,7 +23,9 @@ internal static class SmokeTest
     private static int Main(string[] args)
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        if (Path.GetFileName(Environment.ProcessPath) == "testapp.exe") { Application.Run(new TestWindow(false, name: "Zweitprogramm")); return 0; } // startet ohne Parameter
         if (args.Contains("--window")) { Application.Run(new TestWindow(false)); return 0; }
+        if (args.Contains("--other")) { Application.Run(new TestWindow(false, name: "Drittfenster")); return 0; }
         if (args.Contains("--video")) { Application.Run(new TestWindow(false, video: true)); return 0; }
         if (args.Contains("--game")) { Application.Run(new TestWindow(true)); return 0; }
         if (Environment.GetEnvironmentVariable("CI") != "true") { Console.WriteLine("Nur für den Build-Server."); return 2; }
@@ -32,6 +34,7 @@ internal static class SmokeTest
         _shots = Path.GetFullPath(args[1]);
         Directory.CreateDirectory(_shots);
         Environment.SetEnvironmentVariable("SPLITDESK_TEST", "1");
+        Environment.SetEnvironmentVariable("SPLITDESK_LANG", "de"); // Beschriftungen auf Deutsch prüfen (länger als Englisch)
 
         Microsoft.Win32.Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", 0);
         U.SetResolution(1920, 1080);
@@ -42,11 +45,12 @@ internal static class SmokeTest
 
         foreach (var (name, test) in new (string, Action)[]
                  {
-                     ("Start", Start), ("Fenster", Windows), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Videoplayer", Players), ("Menüs", Menus),
+                     ("Start", Start), ("Fenster", Windows), ("Szenen", Scenes), ("Stream Deck", StreamDeck), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Videoplayer", Players), ("Menüs", Menus),
                      ("Zweiter Start", SecondStart), ("Absturzwächter", Watchdog), ("Beenden", Quit),
                      ("Update", Update), ("Update mit falscher Prüfsumme", BadUpdate), ("Rückfall", Rollback),
                  })
         {
+            if (Environment.GetEnvironmentVariable("SMOKE_ONLY") is { Length: > 0 } only && !only.Split(',').Contains(name)) continue;
             Console.WriteLine($"== {name}");
             try { test(); }
             catch (Exception ex) { Check($"{name}: {ex.GetType().Name} {ex.Message}", false); }
@@ -414,6 +418,122 @@ internal static class SmokeTest
         return (bmp.GetPixel(0, 0).ToArgb() & 0xFFFFFF) == 0;
     }
 
+    private static string Cfg() { try { return File.ReadAllText(Path.Combine(Data, "config.json")); } catch { return ""; } }
+
+    /// <summary>Szene speichern, alles verstellen, wieder aufrufen – samt fehlendem Programm.</summary>
+    private static void Scenes()
+    {
+        KillWindows();
+        var minimized = MinimizeAll();
+        var a = OpenWindow("--window", "SmokeTest.exe", "Testfenster");
+        U.Keys(0x11, 0x12, 0x25); // links, ganze Hälfte
+        Thread.Sleep(600);
+        var b = OpenWindow("", "testapp.exe", "Zweitprogramm");
+        var free = new Rectangle(W / 2 + 120, 90, 640, 420);
+        U.SetWindowPos(b, IntPtr.Zero, free.X, free.Y, free.Width, free.Height, 0x14);
+        Thread.Sleep(600);
+        var half = new Rectangle(0, 0, W / 2, H - BarH);
+        Check("Ausgangslage", Near(U.Visible(a), half) && Near(U.Rect(b), free), $"{U.Visible(a)} {U.Rect(b)}");
+
+        Launch(_exe, "--save-scene \"Test Szene\"").WaitForExit(10000);
+        Check("Szene gespeichert", Until(() => Cfg().Contains("Test Szene") && Cfg().Contains("exe:testapp.exe") && Cfg().Contains("Left:Full"), 5), Cfg());
+
+        // Verstellen: A verschieben, B schließen, ein fremdes Fenster dazu
+        Kill("testapp");
+        U.SetWindowPos(a, IntPtr.Zero, W / 2 + 60, 200, 600, 400, 0x14);
+        var c = OpenWindow("--other", "testapp2.exe", "Drittfenster");
+        U.SetCursorPos(W / 4, H / 2);
+        Launch(_exe, "--scene \"test szene\"").WaitForExit(10000);
+        Check("Fenster wieder links", Until(() => Near(U.Visible(a), half), 5), U.Visible(a));
+        Check("Fremdes Fenster minimiert", Until(() => U.IsIconic(c), 3));
+        IntPtr b2 = IntPtr.Zero;
+        Check("Fehlendes Programm gestartet", Until(() => (b2 = U.FindWindow(null, "Zweitprogramm")) != IntPtr.Zero && U.IsWindowVisible(b2), 15));
+        Shot("szene_laeuft");
+        Check("  an seinem Platz", Until(() => Near(U.Rect(b2), free), 5), U.Rect(b2));
+        Thread.Sleep(2500);
+        Check("  bleibt dort", Near(U.Rect(b2), free) && Near(U.Visible(a), half), $"{U.Rect(b2)} {U.Visible(a)}");
+        Check("  fertig gemeldet", Until(() => LogText().Contains("Szene „Test Szene“ fertig"), 5));
+        Shot("szene_fertig");
+
+        // Minimiertes Fenster zurückholen, ohne es neu zu starten
+        U.ShowWindow(b2, 6);
+        U.ShowWindow(a, 6);
+        Thread.Sleep(500);
+        Launch(_exe, "--scene \"Test Szene\"").WaitForExit(10000);
+        Check("Minimierte Fenster kommen zurück", Until(() => !U.IsIconic(a) && !U.IsIconic(b2) && Near(U.Visible(a), half) && Near(U.Rect(b2), free), 5), $"{U.Visible(a)} {U.Rect(b2)}");
+        Check("  nicht doppelt gestartet", Process.GetProcessesByName("testapp").Length == 1);
+        Kill("testapp2");
+
+        // Tastenkürzel (und: Szene übersteht einen Neustart)
+        Launch(_exe, "--quit").WaitForExit(15000);
+        Until(() => Mains().Count == 0, 10);
+        File.WriteAllText(Path.Combine(Data, "config.json"), Cfg().Replace("\"Hotkey\": 0", "\"Hotkey\": 1"));
+        Launch(_exe, "--background");
+        Check("Neustart", Until(BarsVisible, 20));
+        Thread.Sleep(1500);
+        U.ShowWindow(a, 6);
+        Thread.Sleep(500);
+        U.Keys(0x11, 0x12, 0x70);
+        Check("Strg+Alt+F1 ruft die Szene auf", Until(() => !U.IsIconic(a) && Near(U.Visible(a), half), 5), U.Visible(a));
+        foreach (var w in minimized) U.ShowWindow(w, 9);
+    }
+
+    /// <summary>Echtes Plugin gegen eine nachgestellte Stream-Deck-Software (lokaler WebSocket).</summary>
+    private static void StreamDeck()
+    {
+        var deck = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Elgato", "StreamDeck");
+        Directory.CreateDirectory(deck);
+        Launch(_exe, "--install-streamdeck").WaitForExit(15000);
+        var dir = Path.Combine(deck, "Plugins", "com.easywipe91.splitdesk.sdPlugin");
+        var exe = Path.Combine(dir, "SplitDeskDeck.exe");
+        Check("Plugin installiert", File.Exists(exe) && File.Exists(Path.Combine(dir, "scene.html")) && File.Exists(Path.Combine(dir, "images", "key.png")),
+            Directory.Exists(dir) ? string.Join(", ", Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) : "kein Ordner");
+        var manifest = File.ReadAllText(Path.Combine(dir, "manifest.json"));
+        Check("Version eingetragen", Regex.IsMatch(manifest, @"""Version"": ""[1-9]?\d+\.\d+\.\d+\.0""") && !manifest.Contains("0.0.0.0"));
+        Console.WriteLine($"         Plugin: {new FileInfo(exe).Length / 1024} KB");
+        var id = Regex.Match(Cfg(), @"""Id"": ""(\w+)""").Groups[1].Value;
+
+        using var sd = new FakeDeck();
+        var plugin = Launch(exe, $"-port {sd.Port} -pluginUUID PLUGIN -registerEvent registerPlugin -info {{}}");
+        Check("Plugin meldet sich an", Until(() => sd.Got("registerPlugin", "PLUGIN"), 15));
+        string Ev(string ev, string payload = "{}") => $$$"""{"action":"com.easywipe91.splitdesk.scene","event":"{{{ev}}}","context":"T1","payload":{{{payload}}}}""";
+        var settings = $$$"""{"settings":{"scene":"{{{id}}}"}}""";
+        sd.Send(Ev("willAppear", settings));
+        Check("Taste zeigt den Namen", Until(() => sd.Got("setTitle", "Test"), 8), sd.All());
+        Check("Taste zeigt die Anordnung", Until(() => sd.Got("setImage", "data:image/svg"), 3));
+        sd.Send(Ev("sendToPlugin", "{\"get\":\"scenes\"}"));
+        Check("Auswahlliste gefüllt", Until(() => sd.Got("sendToPropertyInspector", "Test Szene"), 5));
+
+        var a = U.FindWindow(null, "Testfenster");
+        U.SetWindowPos(a, IntPtr.Zero, W / 2 + 60, 200, 600, 400, 0x14);
+        Kill("testapp");
+        int images = sd.Count("setImage");
+        sd.Send(Ev("keyDown", settings));
+        Check("Tastendruck ruft die Szene auf", Until(() => Near(U.Visible(a), new Rectangle(0, 0, W / 2, H - BarH)) && U.FindWindow(null, "Zweitprogramm") != IntPtr.Zero, 15), U.Visible(a));
+        Check("Fortschritt auf der Taste", Until(() => sd.Count("setImage") >= images + 2, 8), sd.Count("setImage") - images);
+        sd.Send(Ev("willAppear", "{\"settings\":{\"scene\":\"gibtsnicht\"}}").Replace("T1", "T2"));
+        sd.Send(Ev("keyDown", "{\"settings\":{\"scene\":\"gibtsnicht\"}}").Replace("T1", "T2"));
+        Check("Unbekannte Szene: Warnung", Until(() => sd.Got("showAlert", "T2"), 5));
+
+        // Update des Plugins, während es läuft: alte .exe weicht, Plugin beendet sich selbst
+        File.WriteAllText(Path.Combine(dir, "manifest.json"), manifest.Replace("\"Version\": \"", "\"Version\": \"9"));
+        var bytes = File.ReadAllBytes(exe);
+        File.Move(exe, exe + ".alt", true);
+        File.WriteAllBytes(exe, bytes.Concat(new byte[] { 0 }).ToArray()); // andere Datei als in SplitDesk
+        Launch(_exe, "--install-streamdeck").WaitForExit(15000);
+        Check("Plugin erneuert", File.ReadAllBytes(exe).Length == bytes.Length && File.ReadAllText(Path.Combine(dir, "manifest.json")) == manifest);
+        Check("Laufendes Plugin macht Platz", plugin.WaitForExit(12000));
+        // Gemerkte Plätze der Testfenster wieder vergessen, sonst stören sie die folgenden Tests
+        Launch(_exe, "--quit").WaitForExit(15000);
+        Until(() => Mains().Count == 0, 10);
+        Reset();
+        Directory.Delete(deck, true);
+        Launch(_exe, "--background");
+        Check("Neustart", Until(BarsVisible, 20));
+        Thread.Sleep(1500);
+        OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
+    }
+
     private static void Menus()
     {
         U.SetCursorPos(W / 4, H / 3);
@@ -465,6 +585,9 @@ internal static class SmokeTest
         Check("Zweiter Start öffnet die Einstellungen", Until(() => (s = OwnWindows().FirstOrDefault(h => U.Title(h).StartsWith("SplitDesk –"))) != IntPtr.Zero, 8));
         Thread.Sleep(1200);
         Shot("einstellungen");
+        for (int i = 0; i < 4 && s != IntPtr.Zero; i++) { Focus(s); U.Keys(0x11, 0x09); Thread.Sleep(250); } // Reiter „Szenen“
+        Thread.Sleep(600);
+        Shot("einstellungen_szenen");
         if (s != IntPtr.Zero) U.PostMessage(s, 0x10, IntPtr.Zero, IntPtr.Zero);
         Check("Nur eine Instanz", Until(() => Mains().Count == 1, 5));
     }
@@ -612,7 +735,7 @@ internal static class SmokeTest
             if (p.Id != Environment.ProcessId) try { p.Kill(); p.WaitForExit(5000); } catch { }
     }
 
-    private static void KillWindows() { Kill("SmokeTest"); Kill("testgame"); Kill("testvideo"); }
+    private static void KillWindows() { Kill("SmokeTest"); Kill("testapp"); Kill("testapp2"); Kill("testgame"); Kill("testvideo"); }
 
     private static void KillAll()
     {
@@ -701,10 +824,10 @@ internal sealed class TestWindow : Form
         base.WndProc(ref m);
     }
 
-    public TestWindow(bool game, bool video = false)
+    public TestWindow(bool game, bool video = false, string? name = null)
     {
-        Text = game ? "Testspiel" : video ? "Testvideo" : "Testfenster";
-        BackColor = game ? Color.DarkRed : video ? Color.DarkGreen : Color.SteelBlue;
+        Text = name ?? (game ? "Testspiel" : video ? "Testvideo" : "Testfenster");
+        BackColor = name != null ? Color.Peru : game ? Color.DarkRed : video ? Color.DarkGreen : Color.SteelBlue;
         StartPosition = FormStartPosition.Manual;
         Bounds = new Rectangle(200, 150, 700, 500);
         if (video)
@@ -721,6 +844,47 @@ internal sealed class TestWindow : Form
         };
         _t.Start();
     }
+}
+
+/// <summary>Stellt die Stream-Deck-Software nach: nimmt das Plugin an und merkt sich, was es schickt.</summary>
+internal sealed class FakeDeck : IDisposable
+{
+    private readonly HttpListener _http = new();
+    private readonly List<string> _got = new();
+    private System.Net.WebSockets.WebSocket? _ws;
+    public int Port { get; } = Random.Shared.Next(41000, 48000);
+
+    public FakeDeck()
+    {
+        _http.Prefixes.Add($"http://127.0.0.1:{Port}/");
+        _http.Start();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var c = await _http.GetContextAsync();
+                _ws = (await c.AcceptWebSocketAsync(null)).WebSocket;
+                var buf = new byte[1 << 20];
+                int n = 0;
+                while (true)
+                {
+                    var r = await _ws.ReceiveAsync(new ArraySegment<byte>(buf, n, buf.Length - n), CancellationToken.None);
+                    if (r.MessageType == System.Net.WebSockets.WebSocketMessageType.Close) return;
+                    n += r.Count;
+                    if (!r.EndOfMessage) continue;
+                    lock (_got) _got.Add(Encoding.UTF8.GetString(buf, 0, n));
+                    n = 0;
+                }
+            }
+            catch { }
+        });
+    }
+
+    public void Send(string json) => _ws!.SendAsync(Encoding.UTF8.GetBytes(json), System.Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None).Wait(5000);
+    public bool Got(string ev, string part) { lock (_got) return _got.Any(m => m.Contains($"\"{ev}\"") && m.Contains(part)); }
+    public int Count(string ev) { lock (_got) return _got.Count(m => m.Contains($"\"{ev}\"")); }
+    public string All() { lock (_got) return string.Join(" | ", _got.Select(m => m.Length > 200 ? m[..200] : m)); }
+    public void Dispose() { try { _http.Close(); } catch { } }
 }
 
 /// <summary>Kleiner GitHub-Ersatz auf demselben Rechner.</summary>
@@ -789,6 +953,7 @@ internal static class U
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string? cls, string? title);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")] public static extern IntPtr Foreground();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);

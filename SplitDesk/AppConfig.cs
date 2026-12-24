@@ -113,6 +113,9 @@ internal sealed class AppConfig
     public AppRule? FindRule(string exe) =>
         exe.Length == 0 ? null : AppRules.FirstOrDefault(r => Normalize(r.Exe) == Normalize(exe));
 
+    /// <summary>Gespeicherte Anordnungen (Einstellungen → Szenen).</summary>
+    public List<Scene> Scenes { get; set; } = new();
+
     /// <summary>Version, die nach einem fehlgeschlagenen Update nicht erneut automatisch installiert wird.</summary>
     public string? SkippedVersion { get; set; }
 

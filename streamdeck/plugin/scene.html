@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>SplitDesk</title>
+<style>
+  body { margin: 0; padding: 8px 12px; background: #2d2d2d; color: #d8d8d8; font: 12px/1.4 "Segoe UI", Arial, sans-serif; }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 30px; }
+  label { width: 80px; text-align: right; color: #a8a8a8; flex: none; }
+  select { flex: 1; min-width: 0; height: 28px; background: #3d3d3d; color: #fff; border: 1px solid #555; border-radius: 3px; padding: 0 6px; font: inherit; }
+  p { margin: 8px 0 0 92px; color: #a8a8a8; }
+</style>
+</head>
+<body>
+<div class="row"><label for="scene" id="lbl">Szene</label><select id="scene"></select></div>
+<p id="hint"></p>
+<script>
+  let ws, uuid, action, settings = {}, last = null, de = true;
+  const $ = id => document.getElementById(id);
+  const t = (d, e) => de ? d : e;
+
+  function send(event, payload) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ event, action, context: uuid, payload }));
+  }
+
+  function show(p) {
+    last = p;
+    const sel = $('scene'), scenes = p.scenes || [];
+    sel.textContent = '';
+    const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.append(o); };
+    if (!settings.scene) add('', t('Bitte wählen …', 'Please choose …'));
+    else if (!scenes.some(s => s.id === settings.scene)) add(settings.scene, p.connected ? t('(gelöschte Szene)', '(deleted scene)') : t('(gewählte Szene)', '(chosen scene)'));
+    scenes.forEach(s => add(s.id, s.name));
+    sel.value = settings.scene || '';
+    sel.disabled = !scenes.length;
+    $('hint').textContent = !p.connected ? t('SplitDesk läuft nicht. Bitte starten.', 'SplitDesk is not running. Please start it.')
+      : !scenes.length ? t('Noch keine Szene gespeichert: SplitDesk → Einstellungen → Szenen.', 'No scene saved yet: SplitDesk → Settings → Scenes.') : '';
+  }
+
+  $('scene').addEventListener('change', e => {
+    settings.scene = e.target.value;
+    send('setSettings', settings);
+    if (last) show(last);
+  });
+
+  // wird von der Stream-Deck-Software aufgerufen
+  function connectElgatoStreamDeckSocket(port, inUuid, registerEvent, info, actionInfo) {
+    uuid = inUuid;
+    const a = JSON.parse(actionInfo);
+    action = a.action;
+    settings = (a.payload && a.payload.settings) || {};
+    try { de = JSON.parse(info).application.language === 'de'; } catch (e) { }
+    $('lbl').textContent = t('Szene', 'Scene');
+    ws = new WebSocket('ws://127.0.0.1:' + port);
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ event: registerEvent, uuid }));
+      send('sendToPlugin', { get: 'scenes' });
+    };
+    ws.onmessage = m => {
+      const e = JSON.parse(m.data);
+      if (e.event === 'sendToPropertyInspector') show(e.payload || {});
+      else if (e.event === 'didReceiveSettings') { settings = e.payload.settings || {}; if (last) show(last); }
+    };
+  }
+</script>
+</body>
+</html>

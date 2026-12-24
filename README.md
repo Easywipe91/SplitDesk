@@ -22,6 +22,7 @@ a German Windows.
 - **Fullscreen** (e.g. YouTube) stays on its own half and uses the full height (optionally above the taskbar); if the other half is empty, it turns black
 - **Programs remember their place**: a window opens where it was last docked
 - **Fixed rules**: e.g. Discord always opens on the right (also in a column) – even after a restart
+- **Scenes**: save whole window arrangements and restore them with one key – missing programs are started
 - **Restore layout** after standby or when the monitor turns off and on again
 
 **Games**
@@ -64,6 +65,20 @@ Open the settings later by double-clicking the tray icon or by starting the .exe
 2. Press **Ctrl+Alt+G** – the game is saved and from now on always runs on its half.
 3. For a game that should use the whole monitor: *Settings → Games* → select the game → "whole monitor".
 
+## Scenes and Stream Deck
+
+1. Arrange your windows, then *Settings → Scenes → "Save arrangement …"* (or right-click the tray icon → *Scenes*).
+2. Open a scene from the tray menu, with a shortcut (**Ctrl+Alt+F1 … F9**, chosen under "Key") or with a Stream Deck.
+
+SplitDesk starts programs of the scene that are not running yet, puts everything in place and can minimize the rest.
+
+**Stream Deck:** *Settings → Scenes → "Install Stream Deck plugin"*, restart Stream Deck once, then drag "SplitDesk → Scene"
+onto a key and choose the scene. The key shows the arrangement, the active scene and the progress. The plugin is kept up to date by SplitDesk.
+
+**From other programs** (e.g. Streamer.bot): `SplitDesk.exe --scene "Streaming"`, save with `--save-scene "Streaming"`.
+
+Programs are started without arguments. If OBS is already in the tray, SplitDesk does not bring it back but tells you.
+
 ## Shortcuts
 
 | Key | Action |
@@ -75,6 +90,7 @@ Open the settings later by double-clicking the tray icon or by starting the .exe
 | Ctrl+Alt+↑ / ↓ | Maximize on the half / original size |
 | Ctrl+Alt+G | Save / remove active program as game |
 | Ctrl+Alt+C | Lock mouse in game on/off |
+| Ctrl+Alt+F1 … F9 | Open a scene (assign it in the settings first) |
 | Win+1 … 9 | App at position 1–9 (own taskbar) |
 
 **Dragging with the mouse:** top edge = pick whole half / left / right column ·
@@ -102,6 +118,7 @@ Settings and log are in `%APPDATA%\SplitDesk` (`config.json`, `log.txt`).
 Install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0), then:
 
 ```
+dotnet publish streamdeck/SplitDeskDeck.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out-deck
 dotnet publish SplitDesk/SplitDesk.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out
 ```
 

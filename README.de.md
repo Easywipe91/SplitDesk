@@ -21,6 +21,7 @@ Funktioniert mit jedem breiten Monitor (z. B. 21:9 oder 32:9), die Aufteilung is
 - **Vollbild** (z. B. YouTube) bleibt auf der eigenen Hälfte und nutzt die volle Höhe (Taskleiste dort auf Wunsch sichtbar); ist die andere leer, wird sie schwarz
 - **Programme merken sich ihren Platz**: ein Fenster öffnet sich dort, wo es zuletzt angedockt war
 - **Programme fest zuweisen**: z. B. Discord öffnet sich immer rechts (auch in einer Spalte) – auch nach einem Neustart
+- **Szenen**: ganze Fensteranordnungen speichern und mit einem Tastendruck wiederherstellen – fehlende Programme werden gestartet
 - **Layout wiederherstellen** nach Standby oder wenn der Monitor aus- und wieder angeht
 
 **Spiele**
@@ -61,6 +62,21 @@ Später öffnest du die Einstellungen per Doppelklick aufs Tray-Symbol oder inde
 2. **Strg+Alt+G** drücken – das Spiel wird gespeichert und läuft ab jetzt immer auf seiner Hälfte.
 3. Soll ein Spiel den ganzen Monitor nutzen: *Einstellungen → Spiele* → Spiel auswählen → „über den ganzen Monitor“.
 
+## Szenen und Stream Deck
+
+1. Fenster so anordnen, wie du sie brauchst, dann *Einstellungen → Szenen → „Anordnung speichern …“* (oder Rechtsklick auf das Tray-Symbol → *Szenen*).
+2. Aufrufen: im Tray-Menü, per Tastenkürzel (**Strg+Alt+F1 … F9**, unter „Kürzel“ wählbar) oder mit dem Stream Deck.
+
+SplitDesk startet Programme der Szene, die noch nicht laufen, legt alles an seinen Platz und minimiert auf Wunsch den Rest.
+
+**Stream Deck:** *Einstellungen → Szenen → „Stream-Deck-Plugin installieren“*, Stream Deck einmal neu starten, dann
+„SplitDesk → Szene“ auf eine Taste ziehen und die Szene auswählen. Die Taste zeigt die Anordnung, die aktive Szene und den Fortschritt.
+Das Plugin hält sich mit SplitDesk selbst aktuell.
+
+**Aus anderen Programmen** (z. B. Streamer.bot): `SplitDesk.exe --scene "Streamen"`, speichern mit `--save-scene "Streamen"`.
+
+Programme werden ohne Parameter gestartet. Liegt OBS schon im Infobereich, holt SplitDesk es von dort nicht zurück, sondern meldet das.
+
 ## Tastenkürzel
 
 | Taste | Aktion |
@@ -72,6 +88,7 @@ Später öffnest du die Einstellungen per Doppelklick aufs Tray-Symbol oder inde
 | Strg+Alt+↑ / ↓ | Auf der Hälfte maximieren / ursprüngliche Größe |
 | Strg+Alt+G | Aktives Programm als Spiel speichern / entfernen |
 | Strg+Alt+C | Maus im Spiel festhalten an/aus |
+| Strg+Alt+F1 … F9 | Szene aufrufen (vorher in den Einstellungen zuweisen) |
 | Win+1 … 9 | App an Position 1–9 (eigene Taskleiste) |
 
 **Ziehen mit der Maus:** oben am Rand = Auswahl ganze Hälfte / linke / rechte Spalte ·
@@ -99,6 +116,7 @@ Einstellungen und Protokoll liegen unter `%APPDATA%\SplitDesk` (`config.json`, `
 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) installieren, dann:
 
 ```
+dotnet publish streamdeck/SplitDeskDeck.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out-deck
 dotnet publish SplitDesk/SplitDesk.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out
 ```
 

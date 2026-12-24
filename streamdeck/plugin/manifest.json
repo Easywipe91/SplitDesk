@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.easywipe91.splitdesk",
+  "Name": "SplitDesk",
+  "Version": "0.0.0.0",
+  "Author": "Easywipe91",
+  "Description": "Szenen von SplitDesk aufrufen: startet Programme und legt alle Fenster an ihren Platz. Switch SplitDesk scenes.",
+  "URL": "https://github.com/Easywipe91/SplitDesk",
+  "Icon": "images/plugin",
+  "Category": "SplitDesk",
+  "CategoryIcon": "images/category",
+  "CodePath": "SplitDeskDeck.exe",
+  "SDKVersion": 2,
+  "OS": [ { "Platform": "windows", "MinimumVersion": "10" } ],
+  "Software": { "MinimumVersion": "6.4" },
+  "Actions": [
+    {
+      "UUID": "com.easywipe91.splitdesk.scene",
+      "Name": "Szene / Scene",
+      "Tooltip": "Gespeicherte Fensteranordnung herstellen - switch to a saved window layout",
+      "Icon": "images/action",
+      "PropertyInspectorPath": "scene.html",
+      "SupportedInMultiActions": true,
+      "Controllers": [ "Keypad" ],
+      "States": [ { "Image": "images/key", "TitleAlignment": "bottom", "FontSize": 12 } ]
+    }
+  ]
+}

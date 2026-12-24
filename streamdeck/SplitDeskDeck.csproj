@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Stream-Deck-Plugin: kleines eigenes Programm, das die Szenen in SplitDesk aufruft.
+       Wird vor SplitDesk gebaut und in dessen .exe eingebettet. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SplitDeskDeck</RootNamespace>
+    <AssemblyName>SplitDeskDeck</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="plugin/**" />
+  </ItemGroup>
+
+</Project>

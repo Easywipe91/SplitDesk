@@ -944,7 +944,7 @@ internal sealed class ZoneManager : IDisposable
             Perf.Run("Player-Vollbild", () => HandleFullscreen(h));
             return;
         }
-        if (_ruleDone.Contains(h)) return;
+        if (_ruleDone.Contains(h) || HeldByScene(h)) return;
         var cfg = _cfg();
         if (cfg.AppRules.Count == 0 && (!cfg.RememberPlaces || cfg.LastPlaces.Count == 0)) return;
         if (Native.GetAncestor(h, Native.GA_ROOT) != h) return;
@@ -958,7 +958,7 @@ internal sealed class ZoneManager : IDisposable
         foreach (int delay in new[] { 400, 1100 })
         {
             await Task.Delay(delay);
-            if (!Native.IsWindow(h)) return;
+            if (!Native.IsWindow(h) || HeldByScene(h)) return;
             var target = TargetFor(Win.ExeName(h));
             if (target is not { } t || !Win.IsAppWindow(h) || !IsEligible(h)) continue;
             var zone = _layout().Slot(t.left, t.kind);
@@ -993,6 +993,88 @@ internal sealed class ZoneManager : IDisposable
             _ruleDone.Add(h);
         }
     }
+
+    // ---------------- Szenen ----------------
+
+    private readonly HashSet<string> _held = new();
+
+    /// <summary>Solange eine Szene hergestellt wird, gelten für ihre Programme weder feste noch gemerkte Plätze.</summary>
+    public void HoldRules(IEnumerable<string> exes)
+    {
+        _held.Clear();
+        _held.UnionWith(exes);
+    }
+
+    public void ReleaseRules() => _held.Clear();
+
+    private bool HeldByScene(IntPtr h) => _held.Count > 0 && _held.Contains(Win.ExeName(h));
+
+    /// <summary>Platz eines Fensters für eine Szene (siehe <see cref="SceneWindow.Place"/>).</summary>
+    public string PlaceOf(IntPtr h)
+    {
+        if (_games.IsGameWindow(h)) return "Game";
+        if (_halfFull.TryGetValue(h, out var left)) return AppConfig.PlaceKey(left, SlotKind.Full);
+        if (_stretched.TryGetValue(h, out var s)) return AppConfig.PlaceKey(s.left, SlotKind.Full);
+        if (Native.IsZoomed(h)) return "Max";
+        if (IsDocked(h) && _slotOf.TryGetValue(h, out var slot)) return AppConfig.PlaceKey(slot.left, slot.kind);
+        return _layout().SlotOf(Win.VisibleRect(h)) is { } same ? AppConfig.PlaceKey(same.leftHalf, same.kind) : "Free";
+    }
+
+    /// <summary>Richtiges Programmfenster (kein Startbild, kein kleiner Ladehinweis)?</summary>
+    public bool IsReady(IntPtr h)
+    {
+        if (_games.IsGameWindow(h)) return true;
+        var r = Win.Rect(h);
+        return (Win.Style(h) & Native.WS_THICKFRAME) != 0 && r.Width >= 200 && r.Height >= 100 && !Win.IsCloaked(h);
+    }
+
+    /// <summary>Fenster für eine Szene an seinen Platz legen und nach vorne holen, ohne es zu aktivieren.</summary>
+    public bool PutAt(IntPtr h, string place, Rectangle free)
+    {
+        if (place == "Game" || _games.IsGameWindow(h)) // Lage bestimmt die Spiele-Erkennung
+        {
+            if (Native.IsIconic(h)) Native.ShowWindow(h, Native.SW_RESTORE);
+            Raise(h);
+            return true;
+        }
+        if (_halfFull.ContainsKey(h) || _stretched.ContainsKey(h)) // laufendes Vollbild-Video nicht stören
+        {
+            Raise(h);
+            return true;
+        }
+        _ruleDone.Add(h);
+        bool ok;
+        if (AppConfig.ParsePlace(place) is { } p)
+        {
+            var zone = _layout().Slot(p.left, p.kind);
+            if (!Native.IsIconic(h) && IsDocked(h) && _zoneOf[h] == zone) ok = true;
+            else if (Native.IsIconic(h) || IsEligible(h))
+            {
+                if (Native.IsIconic(h)) Native.ShowWindow(h, Native.SW_RESTORE);
+                Dock(h, zone);
+                ok = Win.Near(Win.VisibleRect(h), zone, 40);
+            }
+            else ok = false;
+        }
+        else if (place == "Max")
+        {
+            Native.ShowWindow(h, 3 /* SW_MAXIMIZE */);
+            ok = true;
+        }
+        else
+        {
+            // Liegt der Platz wegen eines anderen Monitors außerhalb, bleibt das Fenster, wo es ist
+            var mon = _layout().Monitor;
+            if (free.Width < 50 || free.Height < 30 || !mon.IntersectsWith(free)) return false;
+            if (Native.IsIconic(h) || Native.IsZoomed(h) || Win.Rect(h) != free) Undock(h, free);
+            ok = Win.Near(Win.Rect(h), free, 40);
+        }
+        Raise(h);
+        return ok;
+    }
+
+    public void Raise(IntPtr h) => Native.SetWindowPos(h, Native.HWND_TOP, 0, 0, 0, 0,
+        Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_ASYNCWINDOWPOS);
 
     // ---------------- Layout merken / wiederherstellen ----------------
 
