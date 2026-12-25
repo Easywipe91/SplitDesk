@@ -22,6 +22,7 @@ internal sealed class SplitTaskbar : Form
         public string Name = "";
         public Bitmap? Icon;
         public bool IconTried;
+        public bool IconFallback; // nur das leere Standard-Symbol gefunden – später nochmal versuchen
         public DateTime IconRetryAt = DateTime.MaxValue;
         public readonly List<IntPtr> Windows = new();
         public Rectangle Bounds;
@@ -434,7 +435,11 @@ internal sealed class SplitTaskbar : Form
             var now = running.TryGetValue(g.Key, out var l) ? l : new List<IntPtr>();
             g.Windows.RemoveAll(h => !now.Contains(h));
             foreach (var h in now)
-                if (!g.Windows.Contains(h)) g.Windows.Add(h);
+                if (!g.Windows.Contains(h))
+                {
+                    g.Windows.Add(h);
+                    if (g.IconFallback) g.IconTried = false; // neues Fenster: vielleicht liefert es ein Icon
+                }
 
             if (infos.TryGetValue(g.Key, out var inf))
             {
@@ -446,7 +451,7 @@ internal sealed class SplitTaskbar : Form
                 }
             }
             if (g.Name.Length == 0) g.Name = AppName(g);
-            if (g.Icon == null && (!g.IconTried || DateTime.UtcNow >= g.IconRetryAt)) LoadIcon(g);
+            if ((g.Icon == null || g.IconFallback) && (!g.IconTried || DateTime.UtcNow >= g.IconRetryAt)) LoadIcon(g);
         }
 
         // Symbole hier bewusst nicht freigeben: ein offenes Kontextmenü oder Vorschaubild kann sie noch
@@ -519,23 +524,36 @@ internal sealed class SplitTaskbar : Form
         if (g.Pin?.Target is { Length: > 0 } t) sources.Add(t);
         if (g.ExePath != null) sources.Add(g.ExePath);
 
-        foreach (var src in sources.Distinct(StringComparer.OrdinalIgnoreCase))
+        sources = sources.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        // Programme ohne eigenes Icon (z. B. Minecraft Launcher): Windows liefert dafür nur das leere
+        // Standard-Symbol. Diese Quellen erst ganz zum Schluss nehmen.
+        var plain = sources.Where(WinShell.HasNoOwnIcon).ToList();
+        var good = sources.Except(plain).ToList();
+
+        g.IconFallback = false;
+        if (IconFrom(good, size) is { } icon) { g.Icon = icon; return; }
+        if (g.Windows.Count > 0)
         {
-            g.Icon = WinShell.ShellIcon(src, size);
-            if (g.Icon != null) return;
+            // App-ID des Prozesses (Store- und Xbox-Programme), sonst das Icon des Fensters
+            if (plain.Count > 0 && Win.ProcessAumid(Win.Pid(g.Windows[0])) is { } id
+                && WinShell.ShellIcon(Pins.AppsFolderPrefix + id, size) is { } appIcon) { g.Icon = appIcon; return; }
+            if (WinShell.WindowIcon(g.Windows[0], size) is { } winIcon) { g.Icon = winIcon; return; }
         }
-        foreach (var src in sources.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (src.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) continue;
-            g.Icon = WinShell.FileIcon(src, size);
-            if (g.Icon != null) return;
-        }
-        if (g.Windows.Count > 0) g.Icon = WinShell.WindowIcon(g.Windows[0], size);
-        if (g.Icon == null)
-        {
-            Log.Write($"Kein Icon für {g.Name} ({string.Join(" | ", sources)})");
-            g.IconRetryAt = DateTime.UtcNow.AddSeconds(15);
-        }
+        g.Icon = IconFrom(plain, size);
+        g.IconFallback = g.Icon != null;
+        g.IconRetryAt = DateTime.UtcNow.AddSeconds(15);
+        if (g.Icon == null) Log.Write($"Kein Icon für {g.Name} ({string.Join(" | ", sources)})");
+    }
+
+    private static Bitmap? IconFrom(List<string> sources, int size)
+    {
+        foreach (var src in sources)
+            if (WinShell.ShellIcon(src, size) is { } icon) return icon;
+        foreach (var src in sources)
+            if (!src.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+                && WinShell.FileIcon(src, size) is { } icon) return icon;
+        return null;
     }
 
     // ---------------- Layout ----------------

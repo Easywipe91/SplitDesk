@@ -52,6 +52,46 @@ internal static class WinShell
         }
     }
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint ExtractIconEx(string file, int index, IntPtr large, IntPtr small, uint count);
+
+    /// <summary>
+    /// Exe ohne eingebautes Icon (oder Verknüpfung darauf ohne eigenes Symbol): Windows zeigt dafür
+    /// nur das leere Standard-Symbol.
+    /// </summary>
+    public static bool HasNoOwnIcon(string source)
+    {
+        if (source.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            var (target, _) = ResolveLnk(source);
+            if (target == null) return false;
+            var icon = LnkIconPath(source);
+            if (icon.Length > 0 && !icon.Equals(target, StringComparison.OrdinalIgnoreCase)) return false;
+            source = target;
+        }
+        if (!source.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return false;
+        // Index -1: nur zählen. 0 = kein Icon drin bzw. Datei nicht lesbar (Xbox-Spieleordner)
+        return ExtractIconEx(source, -1, IntPtr.Zero, IntPtr.Zero, 0) is 0 or uint.MaxValue;
+    }
+
+    private static string LnkIconPath(string lnk)
+    {
+        object? obj = null;
+        try
+        {
+            obj = new CShellLink();
+            ((IPersistFile)obj).Load(lnk, 0);
+            var sb = new StringBuilder(1024);
+            ((IShellLinkW)obj).GetIconLocation(sb, sb.Capacity, out _);
+            return Environment.ExpandEnvironmentVariables(sb.ToString());
+        }
+        catch { return ""; }
+        finally
+        {
+            if (obj != null) Marshal.ReleaseComObject(obj);
+        }
+    }
+
     // ---------------- Icons über SHGetFileInfo (Ersatzweg) ----------------
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
