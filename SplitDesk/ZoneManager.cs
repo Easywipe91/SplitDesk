@@ -210,6 +210,7 @@ internal sealed class ZoneManager : IDisposable
         try
         {
             MakePlain(h);
+            ChromiumFullscreen.Hold(h);
             int stable = 0, captioned = 0;
             for (int i = 0; i < 60 && stable < 6; i++)
             {
@@ -367,6 +368,7 @@ internal sealed class ZoneManager : IDisposable
     {
         _halfFull.Remove(h);
         _borderlessFull.Remove(h);
+        ChromiumFullscreen.Release(h);
         Log.Write($"Vollbild beendet: {Win.ExeName(h)} {Win.VisibleRect(h)}");
         if (_zoneOf.TryGetValue(h, out var zone)) _ = Refit(h, zone);
         else _ = RestoreFloating(h);
@@ -1381,6 +1383,7 @@ internal sealed class ZoneManager : IDisposable
         _dragTimer.Stop();
         _insideTimer.Dispose();
         RestoreEdges(all: true);
+        ChromiumFullscreen.ReleaseAll();
         foreach (var (h, s) in _stretched) // beim Beenden nicht zu hoch zurücklassen
             if (Native.IsWindow(h) && !Native.IsIconic(h) && Win.Near(Win.VisibleRect(h), s.set, Tolerance)) Win.SnapTo(h, s.back);
         _preview.Dispose();

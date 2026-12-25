@@ -65,7 +65,7 @@ internal static class SmokeTest
         var log = LogText();
         var bad = log.Split('\n').Where(l => Regex.IsMatch(l, @"Absturz:|Fehler \(UI\)|Fehler beim Start| zeichnen: |  Takt: |RefreshWindows: |Tastatur-Hook: ")).Take(5).ToList();
         Check("Keine Fehler im Log" + string.Concat(bad.Select(l => "\n        " + l.Trim())), bad.Count == 0);
-        if (Environment.GetEnvironmentVariable("SMOKE_ONLY") is { Length: > 0 }) Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.Contains("TEST Größe")).Take(60)));
+        if (Environment.GetEnvironmentVariable("SMOKE_ONLY") is { Length: > 0 }) Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.Contains("TEST Größe") || l.Contains("TEST Besitzer") || l.Contains("TEST Hilfs")).Take(60)));
         KillAll();
         File.WriteAllText(Path.Combine(_shots, "log.txt"), log);
         if (Failed.Count > 0) Console.WriteLine("--- Log\n" + string.Join('\n', log.Split('\n').Where(l => !l.Contains("TEST bar"))));
@@ -373,15 +373,18 @@ internal static class SmokeTest
 
             var video = new Point(W / 4, H * 45 / 100);
             var button = new Point(W / 4, H * 78 / 100);
+            bool jumped = false; // war das Fenster zwischendurch auf Monitorbreite?
             void Step(string what, Action act, int ms = 4000)
             {
                 var trace = new List<string>();
                 var sw = Stopwatch.StartNew();
                 string last = "";
+                jumped = false;
                 var acting = Task.Run(act);
                 while (sw.ElapsedMilliseconds < ms || !acting.IsCompleted)
                 {
                     var now = $"{U.Rect(h)} vorne={U.Foreground() == h}";
+                    jumped |= U.Rect(h).Width == W;
                     if (now != last) trace.Add($"{sw.ElapsedMilliseconds} {last = now}");
                     Thread.Sleep(1);
                 }
@@ -411,6 +414,8 @@ internal static class SmokeTest
                     var title = U.Title(h);
                     Step($"Klick {k}", () => { U.SetCursorPos(video); U.Click(); }, 2000);
                     Check($"  Klick {k} (Pause): bleibt auf der Hälfte", U.Rect(h) == half && U.Title(h) != title, U.Rect(h));
+                    Check($"  Klick {k}: kein Aufblitzen", !jumped);
+                    Check("  Symbol bleibt in der Leiste", LastBar().Contains($"g:{name}.exe="), LastBar());
                 }
                 var other = OpenWindow("--window", "SmokeTest.exe", "Testfenster");
                 U.SetWindowPos(other, IntPtr.Zero, other0 + 100, 150, 600, 400, 0x14);
@@ -429,6 +434,7 @@ internal static class SmokeTest
                 Check($"  {name} Doppelklick {i}: bleibt auf der Hälfte", U.Rect(h) == half, U.Rect(h));
                 Step("Klick", () => { U.SetCursorPos(video); U.Click(); }, 2000);
                 Check("  Klick (Pause): bleibt auf der Hälfte", U.Rect(h) == half, U.Rect(h));
+                Check("  Klick: kein Aufblitzen", !jumped);
                 Step("Doppelklick aus", Double);
                 Check("  Fenster sitzt wieder genau", Near2(U.Visible(h), dock), U.Visible(h));
             }
