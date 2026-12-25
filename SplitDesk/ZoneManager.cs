@@ -152,7 +152,7 @@ internal sealed class ZoneManager : IDisposable
         // Vollbild = deckt den ganzen Monitor ab und hat keine Titelleiste.
         // (Firefox/Chrome melden sich im Vollbild teils als "maximiert" – das ist egal.)
         bool noCaption = (Win.Style(h) & Native.WS_CAPTION) != Native.WS_CAPTION;
-        bool coversMonitor = r.Contains(lay.Monitor) && (noCaption || !Native.IsZoomed(h));
+        bool coversMonitor = Covers(r) && (noCaption || !Native.IsZoomed(h));
         if (!coversMonitor)
         {
             // Normale Lage merken, damit wir später wissen, auf welche Hälfte das Vollbild gehört
@@ -234,11 +234,10 @@ internal sealed class ZoneManager : IDisposable
                 {
                     if (++stable == 1) FullscreenChanged?.Invoke(); // Leiste gleich dahinter legen
                 }
-                else if (r.Contains(lay.Monitor) || r.Width > zone.Width)
+                else if (Covers(r) || r.Width > zone.Width)
                 {
                     stable = 0;
-                    Native.SetWindowPos(h, IntPtr.Zero, zone.X, zone.Y, zone.Width, zone.Height,
-                        Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_FRAMECHANGED);
+                    ForceSize(h, zone);
                 }
                 else
                 {
@@ -285,9 +284,28 @@ internal sealed class ZoneManager : IDisposable
             {
                 await Task.Delay(ms);
                 if (!Native.IsWindow(h) || _fullFix.ContainsKey(h)) return;
-                if (Win.Rect(h).Contains(_layout().Monitor) && HandleFullscreen(h)) return;
+                if (Covers(Win.Rect(h)) && HandleFullscreen(h)) return;
             }
         }
+    }
+
+    /// <summary>Über dem ganzen Monitor? Chrome und Edge machen ihr Vollbild im Hintergrund unten einen Pixel kürzer.</summary>
+    private bool Covers(Rectangle r)
+    {
+        var mon = _layout().Monitor;
+        mon.Height -= 1;
+        return r.Contains(mon);
+    }
+
+    /// <summary>
+    /// Vollbild-Fenster verkleinern. Chrome und Edge lehnen das auf Rückfrage ab (WM_WINDOWPOSCHANGING) und setzen
+    /// wieder die Monitorgröße – deshalb ohne Rückfrage.
+    /// </summary>
+    private static void ForceSize(IntPtr h, Rectangle zone)
+    {
+        Native.SetWindowPos(h, IntPtr.Zero, zone.X, zone.Y, zone.Width, zone.Height,
+            Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_FRAMECHANGED | 0x0400 /* SWP_NOSENDCHANGING */);
+        if (Program.TestMode) Log.Write($"TEST Größe {zone} → {Win.Rect(h)}");
     }
 
     /// <summary>
@@ -299,10 +317,9 @@ internal sealed class ZoneManager : IDisposable
         foreach (var ms in new[] { 1200, 3000 })
         {
             await Task.Delay(ms);
-            if (!Native.IsWindow(h) || !_halfFull.ContainsKey(h) || !Win.Rect(h).Contains(_layout().Monitor)) return;
+            if (!Native.IsWindow(h) || !_halfFull.ContainsKey(h) || !Covers(Win.Rect(h))) return;
             var zone = FullZone(h, left);
-            Native.SetWindowPos(h, IntPtr.Zero, zone.X, zone.Y, zone.Width, zone.Height,
-                Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_FRAMECHANGED);
+            ForceSize(h, zone);
             await Task.Delay(400);
             if (Win.Rect(h) == zone) return;
         }

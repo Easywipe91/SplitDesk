@@ -51,7 +51,7 @@ internal static class SmokeTest
 
         foreach (var (name, test) in new (string, Action)[]
                  {
-                     ("Start", Start), ("Fenster", Windows), ("Szenen", Scenes), ("Stream Deck", StreamDeck), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Videoplayer", Players), ("Ränder", Edges), ("Vorschau", Previews), ("Hilfsprogramm", HelperPin), ("Menüs", Menus),
+                     ("Start", Start), ("Fenster", Windows), ("Szenen", Scenes), ("Stream Deck", StreamDeck), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Chromium", Chromium), ("Videoplayer", Players), ("Ränder", Edges), ("Vorschau", Previews), ("Hilfsprogramm", HelperPin), ("Menüs", Menus),
                      ("Zweiter Start", SecondStart), ("Absturzwächter", Watchdog), ("Beenden", Quit),
                      ("Update", Update), ("Update mit falscher Prüfsumme", BadUpdate), ("Rückfall", Rollback),
                  })
@@ -65,6 +65,7 @@ internal static class SmokeTest
         var log = LogText();
         var bad = log.Split('\n').Where(l => Regex.IsMatch(l, @"Absturz:|Fehler \(UI\)|Fehler beim Start| zeichnen: |  Takt: |RefreshWindows: |Tastatur-Hook: ")).Take(5).ToList();
         Check("Keine Fehler im Log" + string.Concat(bad.Select(l => "\n        " + l.Trim())), bad.Count == 0);
+        if (Environment.GetEnvironmentVariable("SMOKE_ONLY") is { Length: > 0 }) Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.Contains("TEST Größe")).Take(60)));
         KillAll();
         File.WriteAllText(Path.Combine(_shots, "log.txt"), log);
         if (Failed.Count > 0) Console.WriteLine("--- Log\n" + string.Join('\n', log.Split('\n').Where(l => !l.Contains("TEST bar"))));
@@ -315,6 +316,123 @@ internal static class SmokeTest
                 Check("  Leiste wieder da", !IsGreen(W / 4, H - 6) && !IsGreen(60, H - 6));
             }
             Shot($"{name}_danach");
+            Kill(name);
+            Thread.Sleep(1500);
+        }
+        foreach (var w in minimized) U.ShowWindow(w, 9);
+        Thread.Sleep(500);
+        OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
+    }
+
+    /// <summary>
+    /// Edge und Chrome mit der Maus bedienen: Vollbild per Knopf und per Doppelklick, im Vollbild klicken (Pause).
+    /// Chromium setzt dabei von sich aus immer wieder die volle Monitorgröße.
+    /// </summary>
+    private static void Chromium()
+    {
+        KillWindows();
+        var minimized = MinimizeAll();
+        var dir = Path.Combine(Path.GetTempPath(), "sd-chromium");
+        Directory.CreateDirectory(dir);
+        var page = Path.Combine(dir, "test.html");
+        File.WriteAllText(page, """
+            <title>Chromiumtest 0</title>
+            <style>body{margin:0;background:#cc0}#d{width:100%;height:92vh;background:#0a0;position:relative}#d:fullscreen{height:100%}
+            #b{position:absolute;left:0;right:0;bottom:0;height:30%;background:#0a0;border:0;font-size:30px}</style>
+            <div id=d>Video<button id=b>Vollbild</button></div>
+            <script>
+            let n = 0; const full = () => document.fullscreenElement ? document.exitFullscreen() : d.requestFullscreen();
+            b.onclick = e => { e.stopPropagation(); full(); };
+            b.ondblclick = e => e.stopPropagation();
+            d.onclick = () => document.title = 'Chromiumtest ' + ++n;
+            d.ondblclick = full;
+            </script>
+            """);
+        var url = new Uri(page).AbsoluteUri;
+        var dock = new Rectangle(0, 0, W / 2, H - BarH);
+        var half = new Rectangle(0, 0, W / 2, H);
+        foreach (var (name, exe) in new[]
+                 {
+                     ("msedge", @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+                     ("chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                 })
+        {
+            if (!File.Exists(exe)) { Console.WriteLine($"  --     {name} ist nicht installiert"); continue; }
+            Kill(name);
+            var prof = Path.Combine(dir, name + Environment.TickCount64);
+            Launch(exe, $"--user-data-dir=\"{prof}\" --no-first-run --no-default-browser-check --new-window {url}");
+            IntPtr h = IntPtr.Zero;
+            Check($"{name} öffnet", Until(() => (h = U.TopWindows().FirstOrDefault(w => U.IsWindowVisible(w) && U.Title(w).StartsWith("Chromiumtest"))) != IntPtr.Zero, 40, 250));
+            if (h == IntPtr.Zero) continue;
+            Thread.Sleep(3000);
+            Focus(h);
+            U.Keys(0x11, 0x12, 0x25);
+            Check($"  {name} angedockt", Until(() => Near(U.Visible(h), dock), 5), U.Visible(h));
+            Thread.Sleep(2000);
+            Shot($"{name}_fenster");
+
+            var video = new Point(W / 4, H * 45 / 100);
+            var button = new Point(W / 4, H * 78 / 100);
+            void Step(string what, Action act, int ms = 4000)
+            {
+                var trace = new List<string>();
+                var sw = Stopwatch.StartNew();
+                string last = "";
+                var acting = Task.Run(act);
+                while (sw.ElapsedMilliseconds < ms || !acting.IsCompleted)
+                {
+                    var now = $"{U.Rect(h)} vorne={U.Foreground() == h}";
+                    if (now != last) trace.Add($"{sw.ElapsedMilliseconds} {last = now}");
+                    Thread.Sleep(1);
+                }
+                Console.WriteLine($"         {what}: {string.Join(" | ", trace.Take(14))}{(trace.Count > 14 ? $" … {trace.Count} Wechsel, zuletzt {trace[^1]}" : "")}");
+            }
+            void Double() { U.SetCursorPos(video); U.Click(); U.Click(); }
+
+            for (int i = 1; i <= 2; i++)
+            {
+                int other0 = W / 2; // die jeweils andere Hälfte
+                if (i == 2) // zweiter Durchgang auf der rechten Hälfte
+                {
+                    dock.X = half.X = W / 2;
+                    video.X += W / 2;
+                    button.X += W / 2;
+                    other0 = 0;
+                    Focus(h);
+                    U.Keys(0x11, 0x12, 0x27);
+                    Check($"  {name} rechts angedockt", Until(() => Near(U.Visible(h), dock), 5), U.Visible(h));
+                    Thread.Sleep(1500);
+                }
+                Step("Knopf", () => { U.SetCursorPos(button); U.Click(); });
+                Check($"  {name} Knopf {i}: bleibt auf der Hälfte", U.Rect(h) == half, U.Rect(h));
+                Shot($"{name}_knopf{i}");
+                for (int k = 1; k <= 3; k++)
+                {
+                    var title = U.Title(h);
+                    Step($"Klick {k}", () => { U.SetCursorPos(video); U.Click(); }, 2000);
+                    Check($"  Klick {k} (Pause): bleibt auf der Hälfte", U.Rect(h) == half && U.Title(h) != title, U.Rect(h));
+                }
+                var other = OpenWindow("--window", "SmokeTest.exe", "Testfenster");
+                U.SetWindowPos(other, IntPtr.Zero, other0 + 100, 150, 600, 400, 0x14);
+                Step("Andere Hälfte benutzen", () => { U.SetCursorPos(other0 + 300, 350); U.Click(); }, 3000);
+                Check("  Auf der anderen Hälfte arbeiten: Video bleibt", U.Rect(h) == half && U.Foreground() == other, U.Rect(h));
+                Step("Zurück ins Video", () => { U.SetCursorPos(video); U.Click(); }, 3000);
+                Check("  Zurück ins Video klicken: bleibt", U.Rect(h) == half && U.Foreground() == h, U.Rect(h));
+                Kill("testapp2");
+                U.PostMessage(other, 0x10, IntPtr.Zero, IntPtr.Zero);
+                Thread.Sleep(500);
+                Focus(h);
+                Step("Knopf aus", () => { U.SetCursorPos(button); U.Click(); });
+                Check("  Fenster sitzt wieder genau", Near2(U.Visible(h), dock), U.Visible(h));
+
+                Step("Doppelklick", Double);
+                Check($"  {name} Doppelklick {i}: bleibt auf der Hälfte", U.Rect(h) == half, U.Rect(h));
+                Step("Klick", () => { U.SetCursorPos(video); U.Click(); }, 2000);
+                Check("  Klick (Pause): bleibt auf der Hälfte", U.Rect(h) == half, U.Rect(h));
+                Step("Doppelklick aus", Double);
+                Check("  Fenster sitzt wieder genau", Near2(U.Visible(h), dock), U.Visible(h));
+            }
+            dock.X = half.X = 0;
             Kill(name);
             Thread.Sleep(1500);
         }
