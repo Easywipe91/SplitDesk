@@ -1,7 +1,5 @@
 using System.Diagnostics;
-using System.Drawing.Drawing2D;
 using System.Text.Json;
-using Microsoft.Win32;
 
 namespace SplitDesk;
 
@@ -180,7 +178,9 @@ internal sealed class MouseBattery : IDisposable
             _tray.DoubleClick += (_, _) => _openSettings();
         }
         var old = _icon;
-        _icon = Draw(s, _cfg().MouseBatteryStyle == SymbolWithNumber, Math.Max(32, SystemInformation.SmallIconSize.Width), LightTaskbar());
+        bool number = _cfg().MouseBatteryStyle == SymbolWithNumber;
+        Shown = (s.Level, s.Charging, number);
+        _icon = Draw(s, number, Math.Max(32, SystemInformation.SmallIconSize.Width));
         _tray.Icon = _icon;
         _tray.Text = $"{s.Name}: {s.Level} %" + (s.Charging ? L.T(" (lädt)", " (charging)") : "");
         _tray.Visible = true;
@@ -189,57 +189,28 @@ internal sealed class MouseBattery : IDisposable
 
     private void Hide()
     {
+        Shown = null;
         _tray?.Dispose();
         _tray = null;
         _icon?.Dispose();
         _icon = null;
     }
 
-    private bool LightTaskbar() => !_cfg().HideWindowsTaskbar &&
-        Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is 1;
-
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr handle);
 
-    private static Icon Draw(State s, bool number, int size, bool light)
+    /// <summary>Was gerade angezeigt wird – die eigene Taskleiste zeichnet es breit statt als quadratisches Symbol.</summary>
+    internal static (int Level, bool Charging, bool Number)? Shown { get; private set; }
+
+    /// <summary>Quadratisches Symbol für die Windows-Taskleiste.</summary>
+    private static Icon Draw(State s, bool number, int size)
     {
         using var bmp = new Bitmap(size, size);
         using (var g = Graphics.FromImage(bmp))
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.ScaleTransform(size / 32f, size / 32f);
-            var ink = light ? Color.FromArgb(30, 30, 30) : Color.White;
-            var color = s.Charging ? Color.FromArgb(0, 150, 255)
-                : s.Level <= 20 ? Color.FromArgb(232, 60, 60)
-                : s.Level <= 40 ? Color.FromArgb(230, 160, 0)
-                : Color.FromArgb(46, 170, 80);
-            var body = number ? new Rectangle(1, 5, 27, 22) : new Rectangle(2, 8, 25, 16);
-            using var pen = new Pen(number ? color : ink, 2);
-            using var cap = new SolidBrush(number ? color : ink);
-            g.DrawRectangle(pen, body);
-            g.FillRectangle(cap, body.Right + 1, 12, 3, 8);
-            if (number)
-            {
-                var text = s.Level.ToString();
-                using var font = new Font("Segoe UI", text.Length > 2 ? 13 : 19, FontStyle.Bold, GraphicsUnit.Pixel);
-                using var brush = new SolidBrush(ink);
-                using var center = new StringFormat(StringFormat.GenericTypographic)
-                    { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString(text, font, brush, new RectangleF(body.X - 2, body.Y + 1, body.Width + 4, body.Height), center);
-            }
-            else
-            {
-                using var fill = new SolidBrush(color);
-                g.FillRectangle(fill, body.X + 3, body.Y + 3, Math.Max(2f, (body.Width - 6) * s.Level / 100f), body.Height - 6);
-                if (s.Charging)
-                {
-                    var bolt = new PointF[] { new(17, 6), new(9, 18), new(14, 18), new(12, 27), new(21, 14), new(16, 14) };
-                    using var white = new SolidBrush(Color.White);
-                    using var edge = new Pen(Color.Black, 1);
-                    g.FillPolygon(white, bolt);
-                    g.DrawPolygon(edge, bolt);
-                }
-            }
+            // mit Zahl höher, damit die Ziffern auch im kleinen Quadrat lesbar bleiben
+            float h = size * (number ? 0.78f : 0.56f);
+            BatteryArt.Draw(g, new RectangleF(0, (size - h) / 2, size, h), s.Level, s.Charging, number, percentSign: false);
         }
         var handle = bmp.GetHicon();
         try { using var tmp = Icon.FromHandle(handle); return (Icon)tmp.Clone(); }

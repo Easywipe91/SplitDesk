@@ -615,7 +615,9 @@ internal sealed class SplitTaskbar : Form
         var pinned = _tray.Running ? _tray.Pinned : Array.Empty<MsNotifyIcon>();
         for (int i = pinned.Count - 1; i >= 0; i--)
         {
-            var r = new Rectangle(x - R(30), top, R(30), bh);
+            // der Akku bekommt einen breiten Platz, damit die Zahl lesbar ist
+            int iw = TrayHost.IsBattery(pinned[i]) && MouseBattery.Shown is { } shown ? R(shown.Number ? 70 : 54) : R(30);
+            var r = new Rectangle(x - iw, top, iw, bh);
             _inlineTray.Insert(0, (pinned[i], r));
             x = r.Left;
         }
@@ -801,6 +803,13 @@ internal sealed class SplitTaskbar : Form
         foreach (var (icon, r) in _inlineTray)
         {
             DrawButton(g, r, new Hit(Part.Tray, null, icon), false);
+            if (TrayHost.IsBattery(icon) && MouseBattery.Shown is { } battery)
+            {
+                int w = r.Width - R(6), h = Math.Min(r.Height - R(4), R(battery.Number ? 30 : 23));
+                BatteryArt.Draw(g, new Rectangle(r.X + R(3), r.Y + (r.Height - h) / 2, w, h),
+                    battery.Level, battery.Charging, battery.Number, percentSign: true);
+                continue;
+            }
             var img = _tray.Image(icon);
             int sz = R(16);
             if (img != null) g.DrawImage(img, new Rectangle(r.X + (r.Width - sz) / 2, r.Y + (r.Height - sz) / 2, sz, sz));

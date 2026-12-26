@@ -241,7 +241,7 @@ internal sealed class TrayHost : IDisposable
         .ToList();
 
     /// <summary>Unsere Akkuanzeige gehört immer direkt in die Leiste.</summary>
-    private static bool IsBattery(MsNotifyIcon icon) =>
+    internal static bool IsBattery(MsNotifyIcon icon) =>
         string.Equals(icon.Path, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase) && icon.Title?.Contains('%') == true;
 
     public Bitmap? Image(MsNotifyIcon icon)
