@@ -615,8 +615,8 @@ internal sealed class SplitTaskbar : Form
         var pinned = _tray.Running ? _tray.Pinned : Array.Empty<MsNotifyIcon>();
         for (int i = pinned.Count - 1; i >= 0; i--)
         {
-            // der Akku bekommt einen breiten Platz, damit die Zahl lesbar ist
-            int iw = TrayHost.IsBattery(pinned[i]) && MouseBattery.Shown is { } shown ? R(shown.Number ? 70 : 54) : R(30);
+            // der Akku ist breiter als die anderen Symbole: Ziffern etwa so groß wie bei der Uhr
+            int iw = TrayHost.IsBattery(pinned[i]) && MouseBattery.Shown is { } shown ? R(shown.Number ? 42 : 38) : R(30);
             var r = new Rectangle(x - iw, top, iw, bh);
             _inlineTray.Insert(0, (pinned[i], r));
             x = r.Left;
@@ -805,7 +805,7 @@ internal sealed class SplitTaskbar : Form
             DrawButton(g, r, new Hit(Part.Tray, null, icon), false);
             if (TrayHost.IsBattery(icon) && MouseBattery.Shown is { } battery)
             {
-                int w = r.Width - R(6), h = Math.Min(r.Height - R(4), R(battery.Number ? 30 : 23));
+                int w = r.Width - R(8), h = Math.Min(r.Height - R(4), R(battery.Number ? 17 : 15));
                 BatteryArt.Draw(g, new Rectangle(r.X + R(3), r.Y + (r.Height - h) / 2, w, h),
                     battery.Level, battery.Charging, battery.Number, percentSign: true);
                 continue;
