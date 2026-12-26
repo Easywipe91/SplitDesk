@@ -929,6 +929,10 @@ internal static class SmokeTest
         File.WriteAllText(Path.Combine(logs, "systray_systrayv2.log"),
             "[2026-12-26 15:59:00.000] info: connectingDeviceData: [{\"hasBattery\":true,\"name\":{\"en\":\"Razer Naga Pro\"},\"powerStatus\":{\"chargingStatus\":\"NoCharge_BatteryFull\",\"level\":73}}]\n" +
             "[2026-12-26 16:00:00.000] info: connectingDeviceData: [{\"hasBat"); // halb geschriebene Zeile
+        // ältere Datei mit jüngerer Änderungszeit und Synapses Platzhalter „off, 0 %“: darf nicht gewinnen
+        File.WriteAllText(Path.Combine(logs, "systray_systrayv21.log"),
+            "[2026-12-26 10:00:00.000] info: connectingDeviceData: [{\"hasBattery\":true,\"name\":{\"en\":\"Razer Naga Pro\"},\"powerStatus\":{\"chargingStatus\":\"NoCharge_BatteryFull\",\"level\":20}}]\n" +
+            "[2026-12-26 10:00:01.000] info: connectingDeviceData: [{\"hasBattery\":true,\"name\":{\"en\":\"Razer Naga Pro\"},\"powerStatus\":{\"chargingStatus\":\"off\",\"level\":0}}]\n");
         Environment.SetEnvironmentVariable("SPLITDESK_SYNAPSE_DIR", logs);
 
         foreach (var (style, shot) in new[] { (2, "akku_zahl"), (1, "akku_symbol"), (0, "akku_aus") })
@@ -939,11 +943,15 @@ internal static class SmokeTest
             cfg["MouseBatteryStyle"] = style;
             File.WriteAllText(Path.Combine(Data, "config.json"), cfg.ToJsonString());
             int before = Regex.Matches(LogText(), "Akku: Razer Naga Pro 73 %").Count;
+            int shown = Regex.Matches(LogText(), "TEST Akku-Symbol in der Leiste").Count;
             Launch(_exe, "--background");
             Check($"Neustart (Akkuanzeige {style})", Until(BarsVisible, 20));
             if (style != 0)
                 Check("Akkustand aus dem Protokoll gelesen",
                     Until(() => Regex.Matches(LogText(), "Akku: Razer Naga Pro 73 %").Count > before, 10));
+            if (style != 0)
+                Check("Akkusymbol steht in der Leiste",
+                    Until(() => Regex.Matches(LogText(), "TEST Akku-Symbol in der Leiste").Count > shown, 10));
             Thread.Sleep(2500);
             Shot(shot);
         }

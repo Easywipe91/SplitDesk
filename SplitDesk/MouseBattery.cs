@@ -22,7 +22,8 @@ internal sealed class MouseBattery : IDisposable
     private NotifyIcon? _tray;
     private Icon? _icon;
     private State? _state;
-    private (string File, long Length, DateTime Time) _read;
+    // je Protokolldatei: gelesene Länge und letzter Eintrag darin (nur im Hintergrund benutzt)
+    private readonly Dictionary<string, (long Length, (string Time, State State)? Entry)> _files = new();
     private bool _busy, _disposed;
 
     public MouseBattery(Func<AppConfig> cfg, Action openSettings)
@@ -41,7 +42,6 @@ internal sealed class MouseBattery : IDisposable
         {
             _timer.Stop();
             _state = null;
-            _read = default;
             Hide();
             return;
         }
@@ -70,26 +70,15 @@ internal sealed class MouseBattery : IDisposable
         _busy = true;
         try
         {
-            var last = _read;
-            var (running, changed, state, stamp) = await Task.Run(() =>
-            {
-                if (!SynapseRunning()) return (false, true, (State?)null, default((string, long, DateTime)));
-                var file = Directory.Exists(LogDir)
-                    ? new DirectoryInfo(LogDir).GetFiles("systray_systrayv2*.log").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()
-                    : null;
-                if (file == null) return (true, true, null, default);
-                var now = (file.FullName, file.Length, file.LastWriteTimeUtc);
-                return now == last ? (true, false, null, now) : (true, true, Read(file.FullName), now);
-            });
+            var (running, state) = await Task.Run(() => SynapseRunning() ? (true, ReadLatest()) : (false, (State?)null));
             _ui.Post(_ =>
             {
                 if (_disposed || _cfg().MouseBatteryStyle == Off) return;
-                _read = stamp;
-                if (!changed) return;
-                // Kein Eintrag im neuen Protokollteil: letzten Stand behalten, solange Synapse läuft
+                // nichts Neues gefunden: letzten Stand behalten, solange Synapse läuft
                 var next = running ? state ?? _state : null;
                 if (next is { Level: < 0 }) next = null; // Maus nicht (mehr) verbunden
-                if (next != null && next != _state) Log.Write($"Akku: {next.Name} {next.Level} %{(next.Charging ? " (lädt)" : "")}");
+                if (next == _state) return;
+                if (next != null) Log.Write($"Akku: {next.Name} {next.Level} %{(next.Charging ? " (lädt)" : "")}");
                 _state = next;
                 Show();
             }, null);
@@ -104,40 +93,69 @@ internal sealed class MouseBattery : IDisposable
         }
     }
 
-    private static State? Read(string path)
+    /// <summary>
+    /// Synapse schreibt reihum in mehrere Dateien, und Windows zeigt deren Änderungszeit verspätet an.
+    /// Darum zählt der Zeitstempel im Eintrag, nicht die Datei.
+    /// </summary>
+    private State? ReadLatest()
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var reader = new StreamReader(stream);
-        return Parse(reader.ReadToEnd());
+        if (!Directory.Exists(LogDir)) return null;
+        (string Time, State State)? best = null;
+        foreach (var path in Directory.GetFiles(LogDir, "systray_systrayv2*.log"))
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (!_files.TryGetValue(path, out var known) || known.Length != stream.Length)
+                {
+                    using var reader = new StreamReader(stream);
+                    long length = stream.Length;
+                    _files[path] = known = (length, Parse(reader.ReadToEnd()));
+                }
+                if (known.Entry is { } e && (best == null || string.CompareOrdinal(e.Time, best.Value.Time) > 0))
+                    best = e;
+            }
+            catch (IOException)
+            {
+                // wird gerade ausgetauscht
+            }
+        }
+        return best?.State;
     }
 
-    /// <summary>Neuester vollständiger Eintrag „connectingDeviceData“ mit einem Akku-Gerät.</summary>
-    internal static State? Parse(string log)
+    /// <summary>Neuester vollständiger Eintrag „connectingDeviceData“ mit Zeitstempel.</summary>
+    internal static (string Time, State State)? Parse(string log)
     {
         const string marker = "connectingDeviceData: ";
         for (int at = log.LastIndexOf(marker, StringComparison.Ordinal); at >= 0;
              at = at == 0 ? -1 : log.LastIndexOf(marker, at - 1, StringComparison.Ordinal))
         {
-            int start = at + marker.Length, end = log.IndexOf('\n', start);
+            int line = log.LastIndexOf('\n', at) + 1, start = at + marker.Length, end = log.IndexOf('\n', start);
+            var time = log[line..at];
+            time = time[..(time.IndexOf(']') + 1)];
             try
             {
                 using var json = JsonDocument.Parse(log[start..(end < 0 ? log.Length : end)].Trim());
-                State? best = null;
+                State? mouse = null, other = null;
+                bool placeholder = false;
                 foreach (var d in json.RootElement.EnumerateArray())
                 {
                     if (!d.TryGetProperty("hasBattery", out var has) || has.ValueKind != JsonValueKind.True) continue;
                     var power = d.GetProperty("powerStatus");
-                    var state = new State(
-                        d.GetProperty("name").GetProperty("en").GetString() ?? "Razer",
-                        Math.Clamp(power.GetProperty("level").GetInt32(), 0, 100),
-                        power.GetProperty("chargingStatus").GetString() == "Charging");
-                    bool mouse = state.Name.Contains("Naga", StringComparison.OrdinalIgnoreCase)
-                        || d.TryGetProperty("category", out var c) && c.ToString().Equals("MOUSE", StringComparison.OrdinalIgnoreCase);
-                    if (mouse) return state;
-                    best ??= state;
+                    var status = power.GetProperty("chargingStatus").GetString();
+                    int level = Math.Clamp(power.GetProperty("level").GetInt32(), 0, 100);
+                    // Beim Start meldet Synapse kurz „off, 0 %“, bevor es die Maus gefragt hat
+                    if (status == "off" && level == 0) { placeholder = true; continue; }
+                    var state = new State(d.GetProperty("name").GetProperty("en").GetString() ?? "Razer", level, status == "Charging");
+                    if (state.Name.Contains("Naga", StringComparison.OrdinalIgnoreCase)
+                        || d.TryGetProperty("category", out var c) && c.ToString().Equals("MOUSE", StringComparison.OrdinalIgnoreCase))
+                        mouse ??= state;
+                    else
+                        other ??= state;
                 }
+                if ((mouse ?? other) is { } found) return (time, found);
                 // Liste ohne Akku-Gerät: die Maus ist gerade nicht verbunden
-                return best ?? new State("", -1, false);
+                if (!placeholder) return (time, new State("", -1, false));
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
             {

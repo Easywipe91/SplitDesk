@@ -155,7 +155,7 @@ internal sealed class TrayHost : IDisposable
     }
 
     private IEnumerable<MsNotifyIcon> Visible =>
-        _area?.TrayIcons.Where(i => !i.IsHidden && !IsOwn(i)) ?? Enumerable.Empty<MsNotifyIcon>();
+        _area?.TrayIcons.Where(i => !i.IsHidden && (!IsOwn(i) || IsBattery(i))) ?? Enumerable.Empty<MsNotifyIcon>();
 
     /// <summary>Das eigene SplitDesk-Symbol hat einen festen Platz neben der Uhr.</summary>
     private static bool IsOwn(MsNotifyIcon i) =>
@@ -214,13 +214,26 @@ internal sealed class TrayHost : IDisposable
     /// Direkt in der Leiste: die Symbole, die du in Windows angeheftet hast.
     /// System-Symbole (Netzwerk, Lautstärke) zeichnet die Leiste selbst.
     /// </summary>
-    public IReadOnlyList<MsNotifyIcon> Pinned => Visible
+    public IReadOnlyList<MsNotifyIcon> Pinned => Traced(Visible
         .Where(i => !i.IsPinned)
         .Select(i => (icon: i, idx: IsBattery(i) ? int.MaxValue : PromotedIndex(i)))
         .Where(t => t.idx >= 0)
         .OrderBy(t => t.idx)
         .Select(t => t.icon)
-        .ToList();
+        .ToList());
+
+    private bool _traced;
+
+    /// <summary>Für den Test: ist die Akkuanzeige wirklich in der Leiste angekommen?</summary>
+    private IReadOnlyList<MsNotifyIcon> Traced(List<MsNotifyIcon> icons)
+    {
+        if (Program.TestMode && !_traced && icons.Any(IsBattery))
+        {
+            _traced = true;
+            Log.Write("TEST Akku-Symbol in der Leiste");
+        }
+        return icons;
+    }
 
     /// <summary>Hinter dem Pfeil: alle übrigen Programm-Symbole.</summary>
     public IReadOnlyList<MsNotifyIcon> Unpinned => Visible
