@@ -430,6 +430,41 @@ internal static class Pins
         });
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> ManifestApps = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Exe aus einem Xbox-Spieleordner (C:\XboxGames\…\Content): daneben liegt die appxmanifest.xml.
+    /// Darüber kommt man an die App-ID und damit an das Icon aus dem App-Paket, auch ohne laufendes Fenster.
+    /// null, wenn es kein installiertes Paket dazu gibt.
+    /// </summary>
+    public static string? ManifestApp(string exe)
+    {
+        if (!exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
+        if (ManifestApps.TryGetValue(exe, out var known)) return known;
+        try
+        {
+            var manifest = Path.Combine(Path.GetDirectoryName(exe) ?? "", "appxmanifest.xml");
+            if (!File.Exists(manifest)) return null;
+            var root = System.Xml.Linq.XDocument.Load(manifest).Root!;
+            var name = root.Elements().FirstOrDefault(x => x.Name.LocalName == "Identity")?.Attribute("Name")?.Value;
+            var appId = root.Descendants().FirstOrDefault(x => x.Name.LocalName == "Application")?.Attribute("Id")?.Value;
+            if (name == null || appId == null) return null;
+            var pm = new Windows.Management.Deployment.PackageManager();
+            foreach (var pkg in pm.FindPackagesForUser(string.Empty))
+            {
+                if (!string.Equals(pkg.Id.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+                var launch = AppsFolderPrefix + pkg.Id.FamilyName + "!" + appId;
+                ManifestApps[exe] = launch;
+                return launch;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"App-Manifest: {ex.Message} für {exe}");
+        }
+        return null;
+    }
+
     public static string WindowsPinFolder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");

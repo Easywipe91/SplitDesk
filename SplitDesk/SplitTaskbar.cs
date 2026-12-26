@@ -531,6 +531,10 @@ internal sealed class SplitTaskbar : Form
         var plain = sources.Where(WinShell.HasNoOwnIcon).ToList();
         var good = sources.Except(plain).ToList();
 
+        // Xbox-Programme: Icon über die App-ID aus der appxmanifest.xml neben der Exe (wie Windows)
+        foreach (var exe in new[] { g.Pin?.Target, g.Pin?.IconSource, g.ExePath })
+            if (exe != null && plain.Count > 0 && Pins.ManifestApp(exe) is { } app) { good.Add(app); break; }
+
         g.IconFallback = false;
         if (IconFrom(good, size) is { } icon) { g.Icon = icon; return; }
         if (g.Windows.Count > 0)
