@@ -112,9 +112,9 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(480, 554);
+        ClientSize = new Size(540, 554);
 
-        var tabs = new TabControl { Location = new Point(10, 10), Size = new Size(460, 404) };
+        var tabs = new TabControl { Location = new Point(10, 10), Size = new Size(520, 404) };
         Controls.Add(tabs);
         BuildGeneral(Page(tabs, L.T("Allgemein", "General")));
         BuildTaskbar(Page(tabs, L.T("Taskleiste", "Taskbar")));
@@ -138,12 +138,12 @@ internal sealed class SettingsForm : Form
         _autoUpdate.AutoSize = true;
         Place(this, _autoUpdate, 14, 478);
         _checkUpdate.Text = L.T("Jetzt nach Updates suchen", "Check for updates now");
-        Place(this, _checkUpdate, 290, 474, 178, 27);
+        Place(this, _checkUpdate, 350, 474, 178, 27);
         _updateStatus.AutoSize = true;
         _updateStatus.ForeColor = SystemColors.GrayText;
         _updateStatus.Text = $"Version {Updater.Current.ToString(3)}";
         Place(this, _updateStatus, 14, 506);
-        Place(this, _updateBar, 290, 511, 178, 6);
+        Place(this, _updateBar, 350, 511, 178, 6);
         _status.AutoSize = true;
         _status.Text = L.T("Läuft", "Running");
         Place(this, _status, 14, 530);
