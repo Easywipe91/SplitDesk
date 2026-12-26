@@ -616,7 +616,7 @@ internal sealed class SplitTaskbar : Form
         for (int i = pinned.Count - 1; i >= 0; i--)
         {
             // der Akku ist breiter als die anderen Symbole: Ziffern etwa so groß wie bei der Uhr
-            int iw = TrayHost.IsBattery(pinned[i]) && MouseBattery.Shown is { } shown ? R(shown.Number ? 42 : 38) : R(30);
+            int iw = TrayHost.IsBattery(pinned[i]) && MouseBattery.Shown is { } shown ? BatterySize(shown).Width + R(8) : R(30);
             var r = new Rectangle(x - iw, top, iw, bh);
             _inlineTray.Insert(0, (pinned[i], r));
             x = r.Left;
@@ -649,6 +649,15 @@ internal sealed class SplitTaskbar : Form
             Log.Write($"TEST bar={Left} start={Pos(_start)} system={Pos(_system)} clock={Pos(_clock)} self={Pos(_self)} " +
                       string.Join(' ', _groups.Select(g => $"g:{Path.GetFileName(g.ExePath ?? g.Key).Replace(' ', '_').ToLowerInvariant()}={Pos(g.Bounds)}")));
         }
+    }
+
+    /// <summary>Größe des Akkus in der Leiste – mit Zahl richtet sie sich nach der gewählten Schriftgröße.</summary>
+    private Size BatterySize((int Level, bool Charging, bool Number) battery)
+    {
+        if (!battery.Number) return new Size(R(30), R(15));
+        var text = _cfg().MouseBatteryPercent ? battery.Level + "%" : battery.Level.ToString();
+        var size = BatteryArt.SizeFor(Math.Clamp(_cfg().MouseBatteryFontSize, 8, 16) * _s, text);
+        return new Size((int)Math.Ceiling(size.Width), (int)Math.Round(size.Height));
     }
 
     // ---------------- Zeichnen ----------------
@@ -805,9 +814,9 @@ internal sealed class SplitTaskbar : Form
             DrawButton(g, r, new Hit(Part.Tray, null, icon), false);
             if (TrayHost.IsBattery(icon) && MouseBattery.Shown is { } battery)
             {
-                int w = r.Width - R(8), h = Math.Min(r.Height - R(4), R(battery.Number ? 17 : 15));
-                BatteryArt.Draw(g, new Rectangle(r.X + R(3), r.Y + (r.Height - h) / 2, w, h),
-                    battery.Level, battery.Charging, battery.Number, percentSign: true);
+                var size = BatterySize(battery);
+                BatteryArt.Draw(g, new Rectangle(r.X + R(3), r.Y + (r.Height - size.Height) / 2, size.Width, size.Height),
+                    battery.Level, battery.Charging, battery.Number, _cfg().MouseBatteryPercent);
                 continue;
             }
             var img = _tray.Image(icon);

@@ -30,6 +30,10 @@ internal sealed class SettingsForm : Form
     private readonly Label _barSideLabel = new();
     private readonly ComboBox _barSide = new();
     private readonly ComboBox _battery = new();
+    private readonly NumericUpDown _batteryFont = new() { Minimum = 8, Maximum = 16 };
+    private readonly CheckBox _batteryPercent = new();
+    private readonly Label _batteryFontLabel = new();
+    private readonly Label _batteryFontUnit = new();
     private readonly Label _barHeightLabel = new();
     private readonly NumericUpDown _barHeight = new();
     private readonly Label _barHeightUnit = new();
@@ -236,9 +240,25 @@ internal sealed class SettingsForm : Form
         {
             if (_loading || _battery.SelectedIndex < 0) return;
             _cfg().MouseBatteryStyle = _battery.SelectedIndex;
+            UpdateBatteryEnabled();
             Changed();
         };
-        Hint(p, L.T("Für kabellose Razer-Mäuse. Razer Synapse 4 muss laufen.", "For wireless Razer mice. Razer Synapse 4 must be running."), 274);
+        _batteryFontLabel.Text = L.T("Schriftgröße:", "Font size:");
+        _batteryFontLabel.AutoSize = true;
+        Place(p, _batteryFontLabel, 30, 278);
+        Place(p, _batteryFont, 160, 274, 60);
+        _batteryFontUnit.Text = "px";
+        _batteryFontUnit.AutoSize = true;
+        Place(p, _batteryFontUnit, 226, 278);
+        _batteryFont.ValueChanged += (_, _) =>
+        {
+            if (_loading) return;
+            _cfg().MouseBatteryFontSize = (int)_batteryFont.Value;
+            Debounce();
+        };
+        Check(p, _batteryPercent, L.T("%-Zeichen anzeigen", "Show % sign"), 276, 262);
+        Bind(_batteryPercent, v => _cfg().MouseBatteryPercent = v);
+        Hint(p, L.T("Für kabellose Razer-Mäuse. Razer Synapse 4 muss laufen.", "For wireless Razer mice. Razer Synapse 4 must be running."), 308);
 
 
         _startIconLabel.Text = L.T("Startknopf:", "Start button:");
@@ -838,6 +858,9 @@ internal sealed class SettingsForm : Form
     private void UpdateSplitLabel() =>
         _splitValue.Text = $"{_split.Value} % | {100 - _split.Value} %";
 
+    private void UpdateBatteryEnabled() =>
+        _batteryFont.Enabled = _batteryFontLabel.Enabled = _batteryFontUnit.Enabled = _batteryPercent.Enabled = _battery.SelectedIndex == 2;
+
     private void UpdateEnabled()
     {
         bool own = _ownBar.Checked;
@@ -871,6 +894,9 @@ internal sealed class SettingsForm : Form
             _ownBar.Checked = cfg.HideWindowsTaskbar;
             _ownStart.Checked = cfg.OwnStartMenu;
             _battery.SelectedIndex = Math.Clamp(cfg.MouseBatteryStyle, 0, 2);
+            _batteryFont.Value = Math.Clamp(cfg.MouseBatteryFontSize, 8, 16);
+            _batteryPercent.Checked = cfg.MouseBatteryPercent;
+            UpdateBatteryEnabled();
             _sysStats.Checked = cfg.ShowSysStats;
             LoadStatChoices();
             _startShape.SelectedIndex = Math.Clamp(cfg.StartIconShape, 0, StartIcon.Shapes.Length - 1);

@@ -47,15 +47,37 @@ namespace SplitDesk
             g.Restore(saved);
         }
 
-        private static void Number(Graphics g, RectangleF inner, string text)
+        /// <summary>Höhe und Breite, damit die Zahl so groß ist wie Text mit dieser Schriftgröße (Uhr: 12 px).</summary>
+        public static SizeF SizeFor(float fontPx, string text)
+        {
+            float h = fontPx * 17f / 12f;
+            float border = 2 * System.Math.Max(1f, h * 0.055f) + System.Math.Max(1f, h * 0.085f);
+            using (var path = TextPath(text))
+            {
+                var box = path.GetBounds();
+                float textW = box.Width * ((h - 2 * border) * 0.86f / box.Height);
+                float w = (textW / 0.94f + 2 * border) / (1 - 0.085f);
+                return new SizeF(System.Math.Max(h * 1.9f, w), h);
+            }
+        }
+
+        private static GraphicsPath TextPath(string text)
         {
             FontFamily family;
             try { family = new FontFamily("Segoe UI"); }
             catch (System.ArgumentException) { family = FontFamily.GenericSansSerif; }
             using (family)
-            using (var path = new GraphicsPath())
             {
+                var path = new GraphicsPath();
                 path.AddString(text, family, (int)FontStyle.Bold, 100f, PointF.Empty, StringFormat.GenericTypographic);
+                return path;
+            }
+        }
+
+        private static void Number(Graphics g, RectangleF inner, string text)
+        {
+            using (var path = TextPath(text))
+            {
                 var box = path.GetBounds();
                 // so groß wie möglich: Ziffern füllen die Höhe, lange Zahlen die Breite
                 float scale = System.Math.Min(inner.Height * 0.86f / box.Height, inner.Width * 0.94f / box.Width);

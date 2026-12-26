@@ -128,6 +128,12 @@ internal sealed class AppConfig
     /// <summary>Akkuanzeige der Razer-Maus im Tray: 0 = aus, 1 = Symbol, 2 = Symbol mit Zahl.</summary>
     public int MouseBatteryStyle { get; set; }
 
+    /// <summary>Schriftgröße der Zahl im Akku in der eigenen Taskleiste (8–16 px).</summary>
+    public int MouseBatteryFontSize { get; set; } = 12;
+
+    /// <summary>Hinter der Zahl ein %-Zeichen zeigen.</summary>
+    public bool MouseBatteryPercent { get; set; } = true;
+
     /// <summary>Maus im Spiel auf die Spielhälfte begrenzen.</summary>
     public bool ClipCursorInGames { get; set; } = false;
 

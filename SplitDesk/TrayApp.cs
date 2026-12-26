@@ -457,8 +457,8 @@ internal sealed class TrayApp : ApplicationContext
     private void OnSettingsChanged()
     {
         _cfg.Save();
+        _battery.Apply(); // vor den Leisten, sie richten die Breite danach
         foreach (var bar in Bars) bar.ApplySettings(); // z. B. neues Start-Symbol, Systemanzeige
-        _battery.Apply();
         ApplyWindowsSnap();
         ApplyNewLayout();
         if (!_cfg.ClipCursorInGames) _games.ReleaseCursor();
