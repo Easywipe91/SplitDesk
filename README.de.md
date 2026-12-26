@@ -23,6 +23,7 @@ Funktioniert mit jedem breiten Monitor (z. B. 21:9 oder 32:9), die Aufteilung is
 - **Programme fest zuweisen**: z. B. Discord öffnet sich immer rechts (auch in einer Spalte) – auch nach einem Neustart
 - **Szenen**: ganze Fensteranordnungen speichern und mit einem Tastendruck wiederherstellen – fehlende Programme werden gestartet
 - **Layout wiederherstellen** nach Standby oder wenn der Monitor aus- und wieder angeht
+- **Maus-Akku im Tray** (wahlweise): Akkustand kabelloser Razer-Mäuse als Symbol oder mit Zahl – braucht Razer Synapse 4
 
 **Spiele**
 - Gespeicherte Spiele laufen **randlos auf einer Hälfte** – oder auf Wunsch einzeln über den **ganzen Monitor**

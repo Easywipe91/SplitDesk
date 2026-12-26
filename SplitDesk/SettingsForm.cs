@@ -29,6 +29,7 @@ internal sealed class SettingsForm : Form
     private readonly Panel _startPreview = new();
     private readonly Label _barSideLabel = new();
     private readonly ComboBox _barSide = new();
+    private readonly ComboBox _battery = new();
     private readonly Label _barHeightLabel = new();
     private readonly NumericUpDown _barHeight = new();
     private readonly Label _barHeightUnit = new();
@@ -226,6 +227,18 @@ internal sealed class SettingsForm : Form
         Bind(_ownStart, v => _cfg().OwnStartMenu = v);
         Check(p, _peek, L.T("Fenster groß zeigen, wenn die Maus auf seinem Vorschaubild bleibt", "Show a window at full size while the mouse rests on its preview"), 206, 30);
         Bind(_peek, v => _cfg().PeekPreview = v);
+
+        Lbl(p, L.T("Maus-Akku im Tray:", "Mouse battery in tray:"), 12, 246);
+        _battery.DropDownStyle = ComboBoxStyle.DropDownList;
+        _battery.Items.AddRange(new object[] { L.T("Aus", "Off"), L.T("Symbol", "Icon"), L.T("Symbol mit Zahl", "Icon with number") });
+        Place(p, _battery, 160, 242, 170);
+        _battery.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading || _battery.SelectedIndex < 0) return;
+            _cfg().MouseBatteryStyle = _battery.SelectedIndex;
+            Changed();
+        };
+        Hint(p, L.T("Für kabellose Razer-Mäuse. Razer Synapse 4 muss laufen.", "For wireless Razer mice. Razer Synapse 4 must be running."), 274);
 
 
         _startIconLabel.Text = L.T("Startknopf:", "Start button:");
@@ -857,6 +870,7 @@ internal sealed class SettingsForm : Form
             _remember.Checked = cfg.RememberPlaces;
             _ownBar.Checked = cfg.HideWindowsTaskbar;
             _ownStart.Checked = cfg.OwnStartMenu;
+            _battery.SelectedIndex = Math.Clamp(cfg.MouseBatteryStyle, 0, 2);
             _sysStats.Checked = cfg.ShowSysStats;
             LoadStatChoices();
             _startShape.SelectedIndex = Math.Clamp(cfg.StartIconShape, 0, StartIcon.Shapes.Length - 1);

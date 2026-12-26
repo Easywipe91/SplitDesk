@@ -216,7 +216,7 @@ internal sealed class TrayHost : IDisposable
     /// </summary>
     public IReadOnlyList<MsNotifyIcon> Pinned => Visible
         .Where(i => !i.IsPinned)
-        .Select(i => (icon: i, idx: PromotedIndex(i)))
+        .Select(i => (icon: i, idx: IsBattery(i) ? int.MaxValue : PromotedIndex(i)))
         .Where(t => t.idx >= 0)
         .OrderBy(t => t.idx)
         .Select(t => t.icon)
@@ -224,8 +224,12 @@ internal sealed class TrayHost : IDisposable
 
     /// <summary>Hinter dem Pfeil: alle übrigen Programm-Symbole.</summary>
     public IReadOnlyList<MsNotifyIcon> Unpinned => Visible
-        .Where(i => !i.IsPinned && PromotedIndex(i) < 0)
+        .Where(i => !i.IsPinned && PromotedIndex(i) < 0 && !IsBattery(i))
         .ToList();
+
+    /// <summary>Unsere Akkuanzeige gehört immer direkt in die Leiste.</summary>
+    private static bool IsBattery(MsNotifyIcon icon) =>
+        string.Equals(icon.Path, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase) && icon.Title?.Contains('%') == true;
 
     public Bitmap? Image(MsNotifyIcon icon)
     {

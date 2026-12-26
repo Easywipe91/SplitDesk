@@ -125,6 +125,9 @@ internal sealed class AppConfig
     /// <summary>Neue Versionen automatisch von GitHub laden und installieren.</summary>
     public bool AutoUpdate { get; set; } = true;
 
+    /// <summary>Akkuanzeige der Razer-Maus im Tray: 0 = aus, 1 = Symbol, 2 = Symbol mit Zahl.</summary>
+    public int MouseBatteryStyle { get; set; }
+
     /// <summary>Maus im Spiel auf die Spielhälfte begrenzen.</summary>
     public bool ClipCursorInGames { get; set; } = false;
 

@@ -24,6 +24,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly DragWatch _dragWatch;
     private readonly ZoneManager _zones;
     private readonly NotifyIcon _tray;
+    private readonly MouseBattery _battery;
     private SettingsForm? _settings;
     private readonly RegisteredWaitHandle? _showWait;
     private readonly EventWaitHandle _exitSignal = Program.CreateSignal(Program.ExitSignalName);
@@ -122,6 +123,7 @@ internal sealed class TrayApp : ApplicationContext
             ContextMenuStrip = BuildMenu(),
         };
         _tray.DoubleClick += (_, _) => ShowSettings();
+        _battery = new MouseBattery(() => _cfg, ShowSettings);
 
         RegisterHotkeys();
         RegisterSceneHotkeys();
@@ -374,6 +376,7 @@ internal sealed class TrayApp : ApplicationContext
                 _cfg = loaded;
                 _cfg.Save();
                 ApplyNewLayout();
+                _battery.Apply();
                 foreach (var bar in Bars) bar.ReloadPinsNow();
                 _zones.ApplyRules();
                 PublishScenes();
@@ -455,6 +458,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         _cfg.Save();
         foreach (var bar in Bars) bar.ApplySettings(); // z. B. neues Start-Symbol, Systemanzeige
+        _battery.Apply();
         ApplyWindowsSnap();
         ApplyNewLayout();
         if (!_cfg.ClipCursorInGames) _games.ReleaseCursor();
@@ -967,6 +971,7 @@ internal sealed class TrayApp : ApplicationContext
         }
         catch { }
         try { if (_tray != null) _tray.Visible = false; } catch { }
+        try { _battery?.Dispose(); } catch { }
     }
 
     protected override void ExitThreadCore()

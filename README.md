@@ -24,6 +24,7 @@ a German Windows.
 - **Fixed rules**: e.g. Discord always opens on the right (also in a column) – even after a restart
 - **Scenes**: save whole window arrangements and restore them with one key – missing programs are started
 - **Restore layout** after standby or when the monitor turns off and on again
+- **Mouse battery in the tray** (optional): battery level of wireless Razer mice as an icon or with a number – needs Razer Synapse 4
 
 **Games**
 - Saved games run **borderless on one half** – or individually across the **whole monitor**
