@@ -28,6 +28,7 @@ internal static class SmokeTest
         if (Path.GetFileName(Environment.ProcessPath) == "testapp.exe") { Application.Run(new TestWindow(false, name: "Zweitprogramm")); return 0; } // startet ohne Parameter
         if (args.Contains("--window")) { Application.Run(new TestWindow(false)); return 0; }
         if (Path.GetFileName(Environment.ProcessPath) == "demo.exe") { Application.Run(new TestWindow(false, name: "Demo gestartet")); return 0; }
+        if (args.Contains("--jump")) { File.WriteAllText(JumpMarker, "ok"); return 0; } // Aufgabe aus der Sprungliste
         if (args.Contains("--media")) { Application.Run(new MediaWindow()); return 0; }
         if (args.Contains("--drop")) { Application.Run(new DropWindow()); return 0; }
         if (args.Contains("--source")) { Application.Run(new SourceWindow()); return 0; }
@@ -51,7 +52,7 @@ internal static class SmokeTest
 
         foreach (var (name, test) in new (string, Action)[]
                  {
-                     ("Start", Start), ("Fenster", Windows), ("Szenen", Scenes), ("Stream Deck", StreamDeck), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Chromium", Chromium), ("Videoplayer", Players), ("Ränder", Edges), ("Vorschau", Previews), ("Hilfsprogramm", HelperPin), ("Menüs", Menus), ("Akku", Battery),
+                     ("Start", Start), ("Fenster", Windows), ("Szenen", Scenes), ("Stream Deck", StreamDeck), ("Spiel und Maus", Game), ("Video", Video), ("Browser", Browsers), ("Chromium", Chromium), ("Videoplayer", Players), ("Ränder", Edges), ("Vorschau", Previews), ("Hilfsprogramm", HelperPin), ("Sprungliste", JumpList), ("Menüs", Menus), ("Akku", Battery),
                      ("Zweiter Start", SecondStart), ("Absturzwächter", Watchdog), ("Beenden", Quit),
                      ("Update", Update), ("Update mit falscher Prüfsumme", BadUpdate), ("Rückfall", Rollback),
                  })
@@ -875,6 +876,60 @@ internal static class SmokeTest
         Until(BarsVisible, 20);
         Thread.Sleep(1500);
         OpenWindow("--window", "SmokeTest.exe", "Testfenster"); // für die folgenden Tests
+    }
+
+    private static string JumpMarker => Path.Combine(Path.GetTempPath(), "sprungliste-ok.txt");
+
+    /// <summary>Echte Sprungliste für das Testprogramm anlegen, wie es Programme selbst tun.</summary>
+    private static void MakeJumpList()
+    {
+        File.Delete(JumpMarker);
+        var list = new System.Windows.Shell.JumpList();
+        foreach (var (title, category) in new[] { ("Sprungtest", (string?)null), ("Zweite Aufgabe", null), ("Eigener Eintrag", "Eigene Gruppe") })
+            list.JumpItems.Add(new System.Windows.Shell.JumpTask
+            {
+                Title = title, CustomCategory = category, Arguments = "--jump " + title.Length,
+                ApplicationPath = Environment.ProcessPath, IconResourcePath = Environment.ProcessPath,
+            });
+        list.ShowRecentCategory = true;
+        System.Windows.Shell.JumpList.AddToRecentCategory(new System.Windows.Shell.JumpTask
+            { Title = "Letzte Datei", Arguments = "--jump recent", ApplicationPath = Environment.ProcessPath });
+        list.Apply();
+    }
+
+    private static void JumpList()
+    {
+        MakeJumpList();
+        if (!LastBar().Contains("g:smoketest.exe=")) OpenWindow("--window", "SmokeTest.exe", "Testfenster");
+        Check("Testfenster in der Leiste", Until(() => LastBar().Contains("g:smoketest.exe="), 6));
+        U.SetCursorPos(Pos("g:smoketest.exe"));
+        Thread.Sleep(300);
+        U.Click(right: true);
+        Check("Sprungliste im Rechtsklick-Menü", Until(() => LogText().Contains("Eigene Gruppe: Eigener Eintrag") && LogText().Contains("| Aufgaben: Sprungtest, Zweite Aufgabe"), 8));
+        Check("Zuletzt verwendet", LogText().Contains("Zuletzt verwendet: Letzte Datei"));
+        Thread.Sleep(700);
+        Shot("sprungliste");
+        var r = U.Rect(Popup(150, 150));
+        U.SetCursorPos(r.X + 60, r.Y + 4 + 28 + 18); // erster Eintrag unter der Überschrift
+        Thread.Sleep(300);
+        U.Click();
+        Check("Klick startet den Eintrag", Until(() => File.Exists(JumpMarker), 10));
+
+        // Explorer: angeheftete Ordner
+        Process.Start(new ProcessStartInfo("explorer.exe", "C:\\") { UseShellExecute = true });
+        Check("Explorer in der Leiste", Until(() => LastBar().Contains("g:explorer.exe="), 15));
+        if (LastBar().Contains("g:explorer.exe="))
+        {
+            U.SetCursorPos(Pos("g:explorer.exe"));
+            Thread.Sleep(300);
+            U.Click(right: true);
+            Check("Schnellzugriff beim Explorer", Until(() => LogText().Contains("TEST Sprungliste: Schnellzugriff"), 8));
+            Thread.Sleep(500);
+            Shot("sprungliste_explorer");
+            U.Keys(0x1B);
+            foreach (var h in U.TopWindows().Where(h => U.ClassName(h) == "CabinetWClass")) U.PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero);
+        }
+        foreach (var l in LogText().Split('\n').Where(l => l.Contains("Sprungliste"))) Console.WriteLine("        " + l.Trim());
     }
 
     private static void Menus()

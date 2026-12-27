@@ -579,9 +579,36 @@ internal sealed class MenuPopup : AcrylicPopup
         };
     }
 
+    private (Point screen, int barTop, Rectangle clamp) _place;
+
+    /// <summary>Zählt jedes Öffnen – so erkennt ein später Nachtrag, ob noch dasselbe Menü offen ist.</summary>
+    public int Opened { get; private set; }
+
+    /// <summary>Einträge oben ins offene Menü einfügen – so viele, wie auf den Bildschirm passen.</summary>
+    public void Prepend(List<Item> items)
+    {
+        var marked = _hover >= 0 && _hover < _items.Count ? _items[_hover] : null;
+        int room = Math.Min(_place.screen.Y, _place.barTop) - _place.clamp.Top - R(24) - Height;
+        int Need() => items.Sum(i => i.Separator ? R(9) : i.Header ? R(28) : R(36));
+        while (items.Any(i => i.Clickable) && Need() > room)
+        {
+            items.RemoveAt(items.FindLastIndex(i => i.Clickable));
+            // Überschrift ohne Einträge mitnehmen
+            for (int i = items.Count - 1; i >= 0; i--)
+                if (items[i].Header && (i + 1 >= items.Count || !items[i + 1].Clickable)) items.RemoveAt(i);
+        }
+        if (!items.Any(i => i.Clickable)) return;
+        _items.InsertRange(0, items);
+        Arrange();
+        _hover = marked == null ? -1 : _items.IndexOf(marked);
+        Invalidate();
+    }
+
     /// <summary>Menü über dem Punkt öffnen (wie bei der Taskleiste nach oben), innerhalb von "clamp".</summary>
     public void ShowAt(IEnumerable<Item> items, Point screen, int barTop, Rectangle clamp, float s)
     {
+        Opened++;
+        _place = (screen, barTop, clamp);
         SetScale(s);
         _itemFont.Dispose(); _bold.Dispose(); _small.Dispose(); _glyph.Dispose();
         _itemFont = new Font(TextFamily, MathF.Round(14f * s), GraphicsUnit.Pixel);
@@ -595,6 +622,18 @@ internal sealed class MenuPopup : AcrylicPopup
         while (_items.Count > 0 && _items[^1].Separator) _items.RemoveAt(_items.Count - 1);
         while (_items.Count > 0 && _items[0].Separator) _items.RemoveAt(0);
 
+        Arrange();
+        _hover = -1;
+        _armed = false;
+        Show();
+        Activate();
+        _outside.Start();
+        Invalidate();
+    }
+
+    private void Arrange()
+    {
+        var (screen, barTop, clamp) = _place;
         int pad = R(4), itemH = R(36), sepH = R(9), headH = R(28);
         int textW;
         using (var g = CreateGraphics())
@@ -613,13 +652,6 @@ internal sealed class MenuPopup : AcrylicPopup
         int x = Math.Max(clamp.Left + R(8), Math.Min(screen.X, clamp.Right - w - R(8)));
         int top = Math.Min(screen.Y, barTop) - hgt - R(8);
         Bounds = new Rectangle(x, Math.Max(clamp.Top + R(8), top), w, hgt);
-
-        _hover = -1;
-        _armed = false;
-        Show();
-        Activate();
-        _outside.Start();
-        Invalidate();
     }
 
     private void Close2()

@@ -1556,6 +1556,48 @@ internal sealed class SplitTaskbar : Form
         }
 
         ShowMenu(items);
+        AddJumpList(g);
+    }
+
+    /// <summary>
+    /// Sprungliste des Programms oben ins offene Menü einfügen, sobald sie geladen ist. Das Menü wächst nach oben,
+    /// die übrigen Einträge bleiben also, wo sie sind.
+    /// </summary>
+    private async void AddJumpList(Group g)
+    {
+        try
+        {
+            int opened = _menu.Opened;
+            var ids = new List<string>();
+            void Id(string? id) { if (!string.IsNullOrEmpty(id)) ids.Add(id); }
+            Id(g.Aumid);
+            Id(g.Pin?.MatchAumid);
+            if (g.Windows.Count > 0) Id(WinShell.GetAumid(g.Windows[0]));
+            // Verknüpfungen mit Parametern (z. B. ein Spiel über steam.exe) sollen nicht die Liste von Steam bekommen
+            var pinned = g.Pin?.MatchExe == null ? null : g.Pin.Target ?? g.Pin.Launch;
+            var exes = new[] { g.ExePath, pinned }.OfType<string>()
+                .Where(p => p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            bool explorer = ids.Contains("Microsoft.Windows.Explorer", StringComparer.OrdinalIgnoreCase)
+                || exes.Any(e => Path.GetFileName(e).Equals("explorer.exe", StringComparison.OrdinalIgnoreCase));
+
+            var sections = await JumpLists.LoadAsync(new JumpLists.Query(ids, exes, explorer));
+            if (sections.Count == 0 || _menu.Opened != opened || !_menu.Visible) return;
+
+            // Dateien öffnet das Programm selbst; Store-Apps, Explorer und Starthilfen (Discord: Update.exe) über Windows
+            var exe = exes.FirstOrDefault();
+            if (explorer || exe == null || Pins.IsPackagedPath(exe) || Path.GetFileName(exe).Equals("update.exe", StringComparison.OrdinalIgnoreCase)) exe = null;
+            var items = new List<MenuPopup.Item>();
+            foreach (var s in sections)
+            {
+                items.Add(MenuPopup.Item.Head(s.Title));
+                foreach (var e in s.Entries)
+                    items.Add(new MenuPopup.Item { Text = e.Text, Icon = e.Icon, Glyph = "\uE8A7", Click = () => JumpLists.Open(e, exe) });
+            }
+            items.Add(MenuPopup.Item.Sep());
+            _menu.Prepend(items);
+            if (Program.TestMode) Log.Write("TEST Sprungliste: " + string.Join(" | ", sections.Select(s => $"{s.Title}: {string.Join(", ", s.Entries.Select(e => e.Text))}")));
+        }
+        catch (Exception ex) { Log.WriteLimited("jumplist-menu", "Sprungliste: " + ex.Message); }
     }
 
     private void PinGroup(Group g)

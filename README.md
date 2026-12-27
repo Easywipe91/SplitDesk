@@ -33,6 +33,7 @@ a German Windows.
 **Taskbar (optional)**
 - Own **Windows 11 style taskbar** on both halves (or one): transparent, pinned apps, grouping, thumbnails,
   tray icons behind the arrow, clock, context menus, drag & drop sorting
+- **Jump lists** in the right-click menu: a program's tasks and recent files, pinned folders for Explorer
 - Own **start menu** (classic style: pinned apps, all programs, search, folders, power) – opens above the clicked start button, also with the Win key
 - Own **volume** flyout with media controls, per-app volume, network status and output device switch; **calendar** with notifications – right above the clicked bar
 - Or keep the normal Windows taskbar
