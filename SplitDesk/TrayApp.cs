@@ -643,6 +643,7 @@ internal sealed class TrayApp : ApplicationContext
             }
             _hider.Restore();
         }
+        _battery?.Apply(); // eigene Leiste zeichnet den Akku selbst, sonst Tray-Symbol
     }
 
     private void OnDisplayChanged(object? sender, EventArgs e)

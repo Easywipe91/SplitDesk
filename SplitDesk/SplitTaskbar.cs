@@ -28,7 +28,7 @@ internal sealed class SplitTaskbar : Form
         public Rectangle Bounds;
     }
 
-    private enum Part { None, Start, Group, Chevron, Tray, System, Clock, Desktop, Stats, Drives, Self }
+    private enum Part { None, Start, Group, Chevron, Tray, System, Clock, Desktop, Stats, Drives, Self, Battery }
 
     private readonly record struct Hit(Part Part, Group? Group = null, MsNotifyIcon? Tray = null);
 
@@ -54,7 +54,7 @@ internal sealed class SplitTaskbar : Form
     private readonly List<IntPtr> _recent = new();
     private readonly List<(MsNotifyIcon icon, Rectangle rect)> _inlineTray = new();
 
-    private Rectangle _start, _chevron, _system, _clock, _desktop, _stats, _drivesBtn, _self;
+    private Rectangle _start, _chevron, _system, _clock, _desktop, _stats, _drivesBtn, _self, _battery;
     private Bitmap? _selfIcon;
     private readonly DrivesFlyout _drivesFly = new();
     private static int _driveCount = -1;
@@ -119,6 +119,7 @@ internal sealed class SplitTaskbar : Form
         _refreshTimer.Tick += (_, _) => RefreshWindows(); // stoppt sich dort selbst
         _progressAnim.Tick += (_, _) => { if (Visible) Invalidate(); };
         Badges.Changed += () => { if (Visible) Invalidate(); };
+        MouseBattery.Changed += ApplySettings;
         _tray.Changed += () =>
         {
             if (!Visible) return;
@@ -602,6 +603,15 @@ internal sealed class SplitTaskbar : Form
         }
         else _drivesBtn = Rectangle.Empty;
 
+        // Maus-Akku: breiter als die Tray-Symbole, Ziffern etwa so groß wie bei der Uhr
+        if (MouseBattery.Shown is { } mouse)
+        {
+            int mw = BatterySize(mouse).Width + R(8);
+            _battery = new Rectangle(x - mw, top, mw, bh);
+            x = _battery.Left;
+        }
+        else _battery = Rectangle.Empty;
+
         // CPU/GPU: Auslastung und Temperatur – ganz links in der Leiste (wie die Widgets bei Windows 11)
         if (_cfg().ShowSysStats && StatRows().Count > 0)
         {
@@ -615,9 +625,7 @@ internal sealed class SplitTaskbar : Form
         var pinned = _tray.Running ? _tray.Pinned : Array.Empty<MsNotifyIcon>();
         for (int i = pinned.Count - 1; i >= 0; i--)
         {
-            // der Akku ist breiter als die anderen Symbole: Ziffern etwa so groß wie bei der Uhr
-            int iw = TrayHost.IsBattery(pinned[i]) && MouseBattery.Shown is { } shown ? BatterySize(shown).Width + R(8) : R(30);
-            var r = new Rectangle(x - iw, top, iw, bh);
+            var r = new Rectangle(x - R(30), top, R(30), bh);
             _inlineTray.Insert(0, (pinned[i], r));
             x = r.Left;
         }
@@ -646,13 +654,13 @@ internal sealed class SplitTaskbar : Form
         if (Program.TestMode && Visible)
         {
             string Pos(Rectangle r) => $"{Left + r.X + r.Width / 2},{Top + r.Y + r.Height / 2}";
-            Log.Write($"TEST bar={Left} start={Pos(_start)} system={Pos(_system)} clock={Pos(_clock)} self={Pos(_self)} " +
+            Log.Write($"TEST bar={Left} start={Pos(_start)} system={Pos(_system)} clock={Pos(_clock)} self={Pos(_self)} " + (_battery.IsEmpty ? "" : $"akku={Pos(_battery)} ") +
                       string.Join(' ', _groups.Select(g => $"g:{Path.GetFileName(g.ExePath ?? g.Key).Replace(' ', '_').ToLowerInvariant()}={Pos(g.Bounds)}")));
         }
     }
 
     /// <summary>Größe des Akkus in der Leiste – mit Zahl richtet sie sich nach der gewählten Schriftgröße.</summary>
-    private Size BatterySize((int Level, bool Charging, bool Number) battery)
+    private Size BatterySize(MouseBattery.Display battery)
     {
         if (!battery.Number) return new Size(R(30), R(15));
         var text = _cfg().MouseBatteryPercent ? battery.Level + "%" : battery.Level.ToString();
@@ -812,16 +820,18 @@ internal sealed class SplitTaskbar : Form
         foreach (var (icon, r) in _inlineTray)
         {
             DrawButton(g, r, new Hit(Part.Tray, null, icon), false);
-            if (TrayHost.IsBattery(icon) && MouseBattery.Shown is { } battery)
-            {
-                var size = BatterySize(battery);
-                BatteryArt.Draw(g, new Rectangle(r.X + R(3), r.Y + (r.Height - size.Height) / 2, size.Width, size.Height),
-                    battery.Level, battery.Charging, battery.Number, _cfg().MouseBatteryPercent);
-                continue;
-            }
             var img = _tray.Image(icon);
             int sz = R(16);
             if (img != null) g.DrawImage(img, new Rectangle(r.X + (r.Width - sz) / 2, r.Y + (r.Height - sz) / 2, sz, sz));
+        }
+
+        // Maus-Akku
+        if (!_battery.IsEmpty && MouseBattery.Shown is { } battery)
+        {
+            DrawButton(g, _battery, new Hit(Part.Battery), false);
+            var size = BatterySize(battery);
+            BatteryArt.Draw(g, new Rectangle(_battery.X + R(3), _battery.Y + (_battery.Height - size.Height) / 2, size.Width, size.Height),
+                battery.Level, battery.Charging, battery.Number, _cfg().MouseBatteryPercent);
         }
 
         // Netzwerk + Lautstärke
@@ -913,6 +923,7 @@ internal sealed class SplitTaskbar : Form
             if (r.Contains(p)) return new Hit(Part.Tray, null, icon);
         if (_system.Contains(p)) return new Hit(Part.System);
         if (_self.Contains(p)) return new Hit(Part.Self);
+        if (_battery.Contains(p)) return new Hit(Part.Battery);
         if (_stats.Contains(p)) return new Hit(Part.Stats);
         if (_drivesBtn.Contains(p)) return new Hit(Part.Drives);
         if (_clock.Contains(p)) return new Hit(Part.Clock);
@@ -1016,7 +1027,7 @@ internal sealed class SplitTaskbar : Form
         else if (hit == _pressed && hit.Part == Part.Self && e.Button == MouseButtons.Right)
             SelfMenuRequested?.Invoke(PointToScreen(new Point(_self.Right, _self.Top)));
         else if (hit == _pressed && e.Button == MouseButtons.Right
-                 && hit.Part is Part.None or Part.Clock or Part.System or Part.Chevron or Part.Desktop)
+                 && hit.Part is Part.None or Part.Clock or Part.System or Part.Chevron or Part.Desktop or Part.Battery)
             ShowBarMenu();
         else if (hit == _pressed && hit.Part != Part.None) OnClick(hit, e.Button);
         _pressed = default;
@@ -1036,6 +1047,7 @@ internal sealed class SplitTaskbar : Form
             Part.Stats => StatsTooltip(),
             Part.Self => L.T("SplitDesk – Klick: Einstellungen, Rechtsklick: Menü", "SplitDesk – click: settings, right-click: menu"),
             Part.Drives => L.T("Netzlaufwerke", "Network drives"),
+            Part.Battery => MouseBattery.Shown?.Text,
             _ => null,
         };
         if (text == _tipText) return;
@@ -1078,6 +1090,7 @@ internal sealed class SplitTaskbar : Form
                 Win.Open("taskmgr.exe");
                 break;
             case Part.Self:
+            case Part.Battery:
                 if (button == MouseButtons.Left) SettingsRequested?.Invoke();
                 break;
             case Part.Drives:

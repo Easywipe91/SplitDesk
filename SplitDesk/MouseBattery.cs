@@ -4,7 +4,8 @@ using System.Text.Json;
 namespace SplitDesk;
 
 /// <summary>
-/// Akkustand einer kabellosen Razer-Maus als eigenes Tray-Symbol. Gelesen wird nur das Protokoll von
+/// Akkustand einer kabellosen Razer-Maus. Die eigene Taskleiste zeichnet ihn selbst (<see cref="Shown"/>), nur bei der
+/// Windows-Taskleiste gibt es ein Tray-Symbol. Gelesen wird nur das Protokoll von
 /// Razer Synapse 4 – ein direkter USB-Zugriff kommt Synapse in die Quere.
 /// </summary>
 internal sealed class MouseBattery : IDisposable
@@ -76,7 +77,8 @@ internal sealed class MouseBattery : IDisposable
                 var next = running ? state ?? _state : null;
                 if (next is { Level: < 0 }) next = null; // Maus nicht (mehr) verbunden
                 if (next == _state) return;
-                if (next != null) Log.Write($"Akku: {next.Name} {next.Level} %{(next.Charging ? " (lädt)" : "")}");
+                if (next == null) Log.Write("Akku: nicht mehr verfügbar – " + (running ? "Maus nicht verbunden" : "Synapse läuft nicht"));
+                else Log.Write($"Akku: {next.Name} {next.Level} %{(next.Charging ? " (lädt)" : "")}");
                 _state = next;
                 Show();
             }, null);
@@ -170,6 +172,16 @@ internal sealed class MouseBattery : IDisposable
             Hide();
             return;
         }
+        bool number = _cfg().MouseBatteryStyle == SymbolWithNumber;
+        var text = $"{s.Name}: {s.Level} %" + (s.Charging ? L.T(" (lädt)", " (charging)") : "");
+        Shown = new Display(s.Level, s.Charging, number, text);
+        // Eigene Leiste: kein Umweg über ein Tray-Symbol – das landete manchmal bei der versteckten Windows-Taskleiste
+        if (_cfg().HideWindowsTaskbar)
+        {
+            RemoveTray();
+            Changed?.Invoke();
+            return;
+        }
         if (_tray == null)
         {
             var menu = new ContextMenuStrip();
@@ -178,18 +190,23 @@ internal sealed class MouseBattery : IDisposable
             _tray.DoubleClick += (_, _) => _openSettings();
         }
         var old = _icon;
-        bool number = _cfg().MouseBatteryStyle == SymbolWithNumber;
-        Shown = (s.Level, s.Charging, number);
         _icon = Draw(s, number, Math.Max(32, SystemInformation.SmallIconSize.Width));
         _tray.Icon = _icon;
-        _tray.Text = $"{s.Name}: {s.Level} %" + (s.Charging ? L.T(" (lädt)", " (charging)") : "");
+        _tray.Text = text;
         _tray.Visible = true;
         old?.Dispose();
     }
 
     private void Hide()
     {
+        bool was = Shown != null;
         Shown = null;
+        RemoveTray();
+        if (was) Changed?.Invoke();
+    }
+
+    private void RemoveTray()
+    {
         _tray?.Dispose();
         _tray = null;
         _icon?.Dispose();
@@ -199,8 +216,13 @@ internal sealed class MouseBattery : IDisposable
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr handle);
 
-    /// <summary>Was gerade angezeigt wird – die eigene Taskleiste zeichnet es breit statt als quadratisches Symbol.</summary>
-    internal static (int Level, bool Charging, bool Number)? Shown { get; private set; }
+    public sealed record Display(int Level, bool Charging, bool Number, string Text);
+
+    /// <summary>Was die eigene Taskleiste gerade zeigen soll (null = nichts).</summary>
+    internal static Display? Shown { get; private set; }
+
+    /// <summary><see cref="Shown"/> hat sich geändert (UI-Thread).</summary>
+    internal static event Action? Changed;
 
     /// <summary>Quadratisches Symbol für die Windows-Taskleiste.</summary>
     private static Icon Draw(State s, bool number, int size)

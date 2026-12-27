@@ -998,15 +998,12 @@ internal static class SmokeTest
             cfg["MouseBatteryStyle"] = style;
             File.WriteAllText(Path.Combine(Data, "config.json"), cfg.ToJsonString());
             int before = Regex.Matches(LogText(), "Akku: Razer Naga Pro 73 %").Count;
-            int shown = Regex.Matches(LogText(), "TEST Akku-Symbol in der Leiste").Count;
             Launch(_exe, "--background");
             Check($"Neustart (Akkuanzeige {style})", Until(BarsVisible, 20));
             if (style != 0)
                 Check("Akkustand aus dem Protokoll gelesen",
                     Until(() => Regex.Matches(LogText(), "Akku: Razer Naga Pro 73 %").Count > before, 10));
-            if (style != 0)
-                Check("Akkusymbol steht in der Leiste",
-                    Until(() => Regex.Matches(LogText(), "TEST Akku-Symbol in der Leiste").Count > shown, 10));
+            Check(style != 0 ? "Akku steht in der Leiste" : "Akku ausgeblendet", Until(() => LastBar().Contains(" akku=") == (style != 0), 10));
             Thread.Sleep(2500);
             Shot(shot);
         }
