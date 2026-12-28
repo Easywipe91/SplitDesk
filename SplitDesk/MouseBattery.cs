@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 
 namespace SplitDesk;
@@ -12,7 +13,7 @@ internal sealed class MouseBattery : IDisposable
 {
     public const int Off = 0, Symbol = 1, SymbolWithNumber = 2;
 
-    public sealed record State(string Name, int Level, bool Charging);
+    public sealed record State(string Name, int Level, bool Charging, bool Remembered = false);
 
     private readonly Func<AppConfig> _cfg;
     private readonly Action _openSettings;
@@ -24,6 +25,13 @@ internal sealed class MouseBattery : IDisposable
     // je Protokolldatei: gelesene Länge und letzter Eintrag darin (nur im Hintergrund benutzt)
     private readonly Dictionary<string, (long Length, (string Time, State State)? Entry)> _files = new();
     private bool _busy, _disposed;
+
+    // Nach dem Start braucht Synapse manchmal Minuten, bis es die Maus erreicht: so lange gilt der letzte Stand
+    private static readonly TimeSpan RememberFor = TimeSpan.FromMinutes(15);
+    private readonly DateTime _start = DateTime.Now;
+    private bool _live; // seit dem Start hat Synapse einen Wert geliefert
+    private static string RememberFile => Path.Combine(AppConfig.Dir, "battery.json");
+    private State? _remembered = LoadRemembered();
 
     public MouseBattery(Func<AppConfig> cfg, Action openSettings)
     {
@@ -69,16 +77,25 @@ internal sealed class MouseBattery : IDisposable
         _busy = true;
         try
         {
-            var (running, state) = await Task.Run(() => SynapseRunning() ? (true, ReadLatest()) : (false, (State?)null));
+            var (running, found) = await Task.Run(() => SynapseRunning() ? (true, ReadLatest()) : (false, ((string Time, State State)?)null));
             _ui.Post(_ =>
             {
                 if (_disposed || _cfg().MouseBatteryStyle == Off) return;
+                var state = found?.State;
+                if (state is { Level: >= 0 })
+                {
+                    if (DateTime.TryParse(found!.Value.Time.Trim('[', ']'), CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
+                        && time >= _start)
+                        _live = true;
+                    Remember(state);
+                }
                 // nichts Neues gefunden: letzten Stand behalten, solange Synapse läuft
-                var next = running ? state ?? _state : null;
-                if (next is { Level: < 0 }) next = null; // Maus nicht (mehr) verbunden
+                var next = running ? state ?? (_state is { Remembered: false } ? _state : null) : null;
+                if (next is null or { Level: < 0 }) // Maus nicht (mehr) verbunden – oder kurz nach dem Start noch nicht gefunden
+                    next = !_live && DateTime.Now - _start < RememberFor ? _remembered : null;
                 if (next == _state) return;
                 if (next == null) Log.Write("Akku: nicht mehr verfügbar – " + (running ? "Maus nicht verbunden" : "Synapse läuft nicht"));
-                else Log.Write($"Akku: {next.Name} {next.Level} %{(next.Charging ? " (lädt)" : "")}");
+                else Log.Write($"Akku: {next.Name} {next.Level} %{(next.Charging ? " (lädt)" : "")}{(next.Remembered ? " (letzter Stand)" : "")}");
                 _state = next;
                 Show();
             }, null);
@@ -93,11 +110,34 @@ internal sealed class MouseBattery : IDisposable
         }
     }
 
+    private static State? LoadRemembered()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<State>(File.ReadAllText(RememberFile)) is { Name: not null, Level: >= 0 and <= 100 } s
+                ? s with { Charging = false, Remembered = true }
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private void Remember(State s)
+    {
+        var last = s with { Charging = false, Remembered = true };
+        if (last == _remembered) return;
+        _remembered = last;
+        try { File.WriteAllText(RememberFile, JsonSerializer.Serialize(last)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.Write("Akkustand nicht gespeichert: " + ex.Message); }
+    }
+
     /// <summary>
     /// Synapse schreibt reihum in mehrere Dateien, und Windows zeigt deren Änderungszeit verspätet an.
     /// Darum zählt der Zeitstempel im Eintrag, nicht die Datei.
     /// </summary>
-    private State? ReadLatest()
+    private (string Time, State State)? ReadLatest()
     {
         if (!Directory.Exists(LogDir)) return null;
         (string Time, State State)? best = null;
@@ -120,7 +160,7 @@ internal sealed class MouseBattery : IDisposable
                 // wird gerade ausgetauscht
             }
         }
-        return best?.State;
+        return best;
     }
 
     /// <summary>Neuester vollständiger Eintrag „connectingDeviceData“ mit Zeitstempel.</summary>
@@ -173,7 +213,8 @@ internal sealed class MouseBattery : IDisposable
             return;
         }
         bool number = _cfg().MouseBatteryStyle == SymbolWithNumber;
-        var text = $"{s.Name}: {s.Level} %" + (s.Charging ? L.T(" (lädt)", " (charging)") : "");
+        var text = $"{s.Name}: {s.Level} %" + (s.Charging ? L.T(" (lädt)", " (charging)") : "")
+            + (s.Remembered ? L.T(" (letzter Stand)", " (last known)") : "");
         Shown = new Display(s.Level, s.Charging, number, text);
         // Eigene Leiste: kein Umweg über ein Tray-Symbol – das landete manchmal bei der versteckten Windows-Taskleiste
         if (_cfg().HideWindowsTaskbar)

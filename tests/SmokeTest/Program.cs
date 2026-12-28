@@ -1007,6 +1007,23 @@ internal static class SmokeTest
             Thread.Sleep(2500);
             Shot(shot);
         }
+
+        // Nach dem Start findet Synapse die Maus noch nicht: der gemerkte Stand steht da, bis ein neuer kommt
+        Launch(_exe, "--quit").WaitForExit(15000);
+        Until(() => Mains().Count == 0, 10);
+        var again = System.Text.Json.Nodes.JsonNode.Parse(Cfg())!.AsObject();
+        again["MouseBatteryStyle"] = 2;
+        File.WriteAllText(Path.Combine(Data, "config.json"), again.ToJsonString());
+        File.Delete(Path.Combine(logs, "systray_systrayv21.log"));
+        var log = Path.Combine(logs, "systray_systrayv2.log");
+        File.WriteAllText(log, "[2026-12-26 17:00:00.000] info: connectingDeviceData: []\n");
+        Launch(_exe, "--background");
+        Check("Letzter Akkustand direkt nach dem Start",
+            Until(() => LogText().Contains("Akku: Razer Naga Pro 73 % (letzter Stand)"), 20) && Until(() => LastBar().Contains(" akku="), 10));
+        File.AppendAllText(log, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] info: connectingDeviceData: [{{\"hasBattery\":true,\"name\":{{\"en\":\"Razer Naga Pro\"}},\"powerStatus\":{{\"chargingStatus\":\"Charging\",\"level\":55}}}}]\n");
+        Check("Neuer Wert ersetzt den gemerkten", Until(() => LogText().Contains("Akku: Razer Naga Pro 55 % (lädt)"), 45));
+        File.AppendAllText(log, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] info: connectingDeviceData: []\n");
+        Check("Maus danach getrennt: Akku weg", Until(() => !LastBar().Contains(" akku="), 45));
         Environment.SetEnvironmentVariable("SPLITDESK_SYNAPSE_DIR", null);
     }
 
