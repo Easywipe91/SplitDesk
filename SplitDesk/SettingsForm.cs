@@ -258,7 +258,7 @@ internal sealed class SettingsForm : Form
         };
         Check(p, _batteryPercent, L.T("%-Zeichen anzeigen", "Show % sign"), 276, 262);
         Bind(_batteryPercent, v => _cfg().MouseBatteryPercent = v);
-        Hint(p, L.T("Für kabellose Razer-Mäuse. Razer Synapse 4 muss laufen.", "For wireless Razer mice. Razer Synapse 4 must be running."), 308);
+        Hint(p, L.T("Für kabellose Razer-Mäuse. Außer bei der Naga Pro muss Razer Synapse 4 laufen.", "For wireless Razer mice. Except for the Naga Pro, Razer Synapse 4 must be running."), 308);
 
 
         _startIconLabel.Text = L.T("Startknopf:", "Start button:");

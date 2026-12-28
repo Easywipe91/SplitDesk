@@ -1024,6 +1024,24 @@ internal static class SmokeTest
         Check("Neuer Wert ersetzt den gemerkten", Until(() => LogText().Contains("Akku: Razer Naga Pro 55 % (lädt)"), 45));
         File.AppendAllText(log, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] info: connectingDeviceData: []\n");
         Check("Maus danach getrennt: Akku weg", Until(() => !LastBar().Contains(" akku="), 45));
+
+        // Direkte Abfrage: Empfänger steckt, Maus schläft erst und wacht dann auf (ohne neuen Synapse-Eintrag)
+        Launch(_exe, "--quit").WaitForExit(15000);
+        Until(() => Mains().Count == 0, 10);
+        var mouse = Path.Combine(logs, "mouse.txt");
+        File.WriteAllText(mouse, "");
+        Launch(_exe, "--background");
+        Check("Schlafende Maus: letzter Stand", Until(() => LogText().Contains("Akku: Razer Naga Pro 55 % (letzter Stand)"), 20));
+        File.WriteAllText(mouse, "226 0");
+        Check("Maus wach: direkt gelesen", Until(() => LogText().TrimEnd().Contains("Akku: Razer Naga Pro 88 %"), 15));
+        File.AppendAllText(log, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] info: connectingDeviceData: [{{\"hasBattery\":true,\"name\":{{\"en\":\"Razer Naga Pro\"}},\"powerStatus\":{{\"chargingStatus\":\"Charging\",\"level\":89}}}}]\n");
+        Check("Neuerer Synapse-Eintrag zählt", Until(() => LogText().Contains("Akku: Razer Naga Pro 89 % (lädt)"), 45));
+        File.AppendAllText(log, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] info: connectingDeviceData: []\n");
+        Thread.Sleep(35000);
+        Check("Maus eingeschlafen: Akku bleibt stehen", LastBar().Contains(" akku=")
+            && LogText().Split('\n').Last(l => l.Contains("  Akku: Razer")).Contains("89 %"));
+        Check("HID-Geräte aufgelistet", Regex.IsMatch(LogText(), @"TEST HID: [1-9]\d* Geräte"));
+        File.Delete(mouse);
         Environment.SetEnvironmentVariable("SPLITDESK_SYNAPSE_DIR", null);
     }
 

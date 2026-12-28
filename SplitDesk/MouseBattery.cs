@@ -6,8 +6,8 @@ namespace SplitDesk;
 
 /// <summary>
 /// Akkustand einer kabellosen Razer-Maus. Die eigene Taskleiste zeichnet ihn selbst (<see cref="Shown"/>), nur bei der
-/// Windows-Taskleiste gibt es ein Tray-Symbol. Gelesen wird nur das Protokoll von
-/// Razer Synapse 4 – ein direkter USB-Zugriff kommt Synapse in die Quere.
+/// Windows-Taskleiste gibt es ein Tray-Symbol. Die Naga Pro wird direkt gefragt
+/// (<see cref="MouseHid"/>), dazu und für andere Mäuse zählt das Protokoll von Razer Synapse 4.
 /// </summary>
 internal sealed class MouseBattery : IDisposable
 {
@@ -30,6 +30,14 @@ internal sealed class MouseBattery : IDisposable
     private static readonly TimeSpan RememberFor = TimeSpan.FromMinutes(15);
     private readonly DateTime _start = DateTime.Now;
     private bool _live; // seit dem Start hat Synapse einen Wert geliefert
+
+    // Direkte Abfrage: selten, damit Synapse und der Akku der Maus nichts davon merken (nur im Hintergrund benutzt)
+    private static readonly TimeSpan AskAgain = TimeSpan.FromMinutes(10);
+    private (DateTime Time, State State)? _latest; // neuester Stand seit dem Start
+    private bool _answered;
+    private string _channels = "";
+    private const int Waiting = 10_000, Normal = 30_000;
+
     private static string RememberFile => Path.Combine(AppConfig.Dir, "battery.json");
     private State? _remembered = LoadRemembered();
 
@@ -77,27 +85,36 @@ internal sealed class MouseBattery : IDisposable
         _busy = true;
         try
         {
-            var (running, found) = await Task.Run(() => SynapseRunning() ? (true, ReadLatest()) : (false, ((string Time, State State)?)null));
+            var (running, found, receiver, current) = await Task.Run(() =>
+            {
+                bool synapse = SynapseRunning();
+                var entry = synapse ? ReadLatest() : null;
+                var channels = MouseHid.Find();
+                return (synapse, entry, channels.Count > 0, channels.Count > 0 ? AskMouse(channels, entry) : null);
+            });
             _ui.Post(_ =>
             {
                 if (_disposed || _cfg().MouseBatteryStyle == Off) return;
                 var state = found?.State;
+                if (receiver)
+                {
+                    // Schläft die Maus, bleibt der letzte Stand stehen, bis sie wieder antwortet
+                    if (current != null) Remember(current);
+                    _timer.Interval = current == null ? Waiting : Normal;
+                    Set(current ?? _remembered ?? (state is { Level: >= 0 } ? state with { Charging = false, Remembered = true } : null), running);
+                    return;
+                }
+                _timer.Interval = Normal;
                 if (state is { Level: >= 0 })
                 {
-                    if (DateTime.TryParse(found!.Value.Time.Trim('[', ']'), CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
-                        && time >= _start)
-                        _live = true;
+                    if (EntryTime(found!.Value.Time) >= _start) _live = true;
                     Remember(state);
                 }
                 // nichts Neues gefunden: letzten Stand behalten, solange Synapse läuft
                 var next = running ? state ?? (_state is { Remembered: false } ? _state : null) : null;
                 if (next is null or { Level: < 0 }) // Maus nicht (mehr) verbunden – oder kurz nach dem Start noch nicht gefunden
                     next = !_live && DateTime.Now - _start < RememberFor ? _remembered : null;
-                if (next == _state) return;
-                if (next == null) Log.Write("Akku: nicht mehr verfügbar – " + (running ? "Maus nicht verbunden" : "Synapse läuft nicht"));
-                else Log.Write($"Akku: {next.Name} {next.Level} %{(next.Charging ? " (lädt)" : "")}{(next.Remembered ? " (letzter Stand)" : "")}");
-                _state = next;
-                Show();
+                Set(next, running);
             }, null);
         }
         catch (Exception ex)
@@ -108,6 +125,44 @@ internal sealed class MouseBattery : IDisposable
         {
             _busy = false;
         }
+    }
+
+    private void Set(State? next, bool running)
+    {
+        if (next == _state) return;
+        if (next == null) Log.Write("Akku: nicht mehr verfügbar – " + (running ? "Maus nicht verbunden" : "Synapse läuft nicht"));
+        else Log.Write($"Akku: {next.Name} {next.Level} %{(next.Charging ? " (lädt)" : "")}{(next.Remembered ? " (letzter Stand)" : "")}");
+        _state = next;
+        Show();
+    }
+
+    private static DateTime EntryTime(string stamp) =>
+        DateTime.TryParse(stamp.Trim('[', ']'), CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : DateTime.MinValue;
+
+    /// <summary>
+    /// Neuester Stand seit dem Start, von der Maus selbst oder aus dem Synapse-Protokoll (null = noch keiner).
+    /// Gefragt wird nur, wenn der Stand fehlt oder alt ist und der PC seitdem benutzt wurde.
+    /// </summary>
+    private State? AskMouse(List<string> channels, (string Time, State State)? synapse)
+    {
+        var best = _latest;
+        if (synapse is { State.Level: >= 0 } s && EntryTime(s.Time) is var at && at >= _start && (best == null || at > best.Value.Time))
+            best = _latest = (at, s.State);
+
+        var key = string.Join("|", channels);
+        bool replugged = key != _channels; // z. B. Ladekabel angesteckt
+        var age = best == null ? TimeSpan.MaxValue : DateTime.Now - best.Value.Time;
+        if (best == null || replugged || age > AskAgain && MouseHid.Idle() < age)
+        {
+            if (MouseHid.Read(channels) is { } answer)
+            {
+                if (!_answered) Log.Write("Akku: Maus antwortet direkt");
+                _answered = true;
+                best = _latest = (DateTime.Now, new State(MouseHid.Name, answer.Level, answer.Charging));
+                _channels = key;
+            }
+        }
+        return best?.State;
     }
 
     private static State? LoadRemembered()
