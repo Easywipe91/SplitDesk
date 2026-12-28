@@ -1520,14 +1520,15 @@ internal sealed class SplitTaskbar : Form
             items.Add(MenuPopup.Item.Sep());
         }
 
-        items.Add(new MenuPopup.Item
+        var program = new MenuPopup.Item
         {
             Text = string.IsNullOrWhiteSpace(g.Name) ? L.T("Neu öffnen", "Open new") : g.Name,
             Icon = g.Icon,
             Glyph = "\uE737",
             Bold = false,
             Click = () => Launch(g),
-        });
+        };
+        items.Add(program);
 
         // Programmdatei (für Admin-Start, Speicherort, Eigenschaften)
         string? file = g.Pin?.Target is { Length: > 0 } pt && File.Exists(pt) ? pt
@@ -1541,6 +1542,15 @@ internal sealed class SplitTaskbar : Form
             items.Add(new MenuPopup.Item { Text = L.T("Dateispeicherort öffnen", "Open file location"), Glyph = "\uE838", Click = () => ShowInExplorer(file) });
         if (propsFile != null)
             items.Add(new MenuPopup.Item { Text = L.T("Eigenschaften", "Properties"), Glyph = "\uE946", Click = () => ShowProperties(propsFile) });
+
+        // Rechtsklick auf den Programmnamen: kleines Menü zur Datei, wie bei der Windows-Taskleiste
+        var details = items.SkipWhile(i => i != program).Skip(1)
+            .Select(i => new MenuPopup.Item { Text = i.Text, Glyph = i.Glyph, Click = i.Click }).ToList();
+        if (details.Count > 0)
+        {
+            details.Insert(0, new MenuPopup.Item { Text = L.T("Öffnen", "Open"), Glyph = "\uE8A7", Click = program.Click });
+            program.Sub = details;
+        }
 
         if (g.Pin != null)
             items.Add(new MenuPopup.Item { Text = L.T("Von Taskleiste lösen", "Unpin from taskbar"), Glyph = "\uE77A", Click = () => Unpin(g) });

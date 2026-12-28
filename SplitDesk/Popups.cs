@@ -543,6 +543,8 @@ internal sealed class MenuPopup : AcrylicPopup
         public string? Glyph;
         public Image? Icon;
         public Action? Click;
+        /// <summary>Zweites Menü bei Rechtsklick auf den Eintrag (wie in Windows beim Programmnamen).</summary>
+        public List<Item>? Sub;
         public bool Separator;
         public bool Header;
         public bool Bold;
@@ -561,21 +563,27 @@ internal sealed class MenuPopup : AcrylicPopup
     private Font _glyph = new("Segoe MDL2 Assets", 16f, GraphicsUnit.Pixel);
     private int _hover = -1;
     private bool _armed;
+    private MenuPopup? _child; // zweites Menü
+    private readonly MenuPopup? _parent;
 
     private static readonly string GlyphFamily2 =
         Fx.FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
     private static readonly string TextFamily =
         "Segoe UI";
 
-    public MenuPopup()
+    public MenuPopup() : this(null) { }
+
+    private MenuPopup(MenuPopup? parent)
     {
+        _parent = parent;
         KeyPreview = true;
         _outside.Tick += (_, _) =>
         {
             // Klick außerhalb schließt das Menü (falls es nicht aktiviert werden konnte)
             bool down = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
             if (!down) { _armed = true; return; }
-            if (_armed && !Bounds.Contains(Cursor.Position)) Close2();
+            if (_armed && !Bounds.Contains(Cursor.Position)
+                && !(_child is { Visible: true } c && c.Bounds.Contains(Cursor.Position))) Close2();
         };
     }
 
@@ -625,9 +633,12 @@ internal sealed class MenuPopup : AcrylicPopup
         Arrange();
         _hover = -1;
         _armed = false;
+        _child?.Close2();
         Show();
-        Activate();
+        if (_parent == null) Activate();
         _outside.Start();
+        if (Program.TestMode && _items.FirstOrDefault(i => i.Sub != null) is { } sub)
+            Log.Write($"TEST Eintrag={Left + sub.Bounds.X + sub.Bounds.Width / 2},{Top + sub.Bounds.Y + sub.Bounds.Height / 2}");
         Invalidate();
     }
 
@@ -657,7 +668,20 @@ internal sealed class MenuPopup : AcrylicPopup
     private void Close2()
     {
         _outside.Stop();
+        _child?.Close2();
         if (Visible) Hide();
+    }
+
+    /// <summary>
+    /// Zweites Menü am Mauszeiger. Das erste bleibt offen und behält den Fokus (reicht also auch die Tasten weiter) –
+    /// so schließt ein Klick woanders hin beide.
+    /// </summary>
+    private void OpenChild(List<Item> items)
+    {
+        _child ??= new MenuPopup(this) { Owner = this }; // liegt damit immer über dem ersten
+        var at = Cursor.Position;
+        _child.ShowAt(items, at with { Y = at.Y + R(8) }, _place.barTop, _place.clamp, S);
+        if (Program.TestMode) Log.Write("TEST Untermenü: " + string.Join(" | ", items.Select(i => i.Text)));
     }
 
     protected override void OnDeactivate(EventArgs e)
@@ -666,9 +690,20 @@ internal sealed class MenuPopup : AcrylicPopup
         Close2();
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x21 /*WM_MOUSEACTIVATE*/ && _parent != null)
+        {
+            m.Result = (IntPtr)3; // MA_NOACTIVATE
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (_child is { Visible: true }) { _child.OnKeyDown(e); return; }
         if (e.KeyCode == Keys.Escape) { Close2(); return; }
         if (e.KeyCode is Keys.Down or Keys.Up)
         {
@@ -687,6 +722,7 @@ internal sealed class MenuPopup : AcrylicPopup
     {
         var action = _items[i].Click;
         Close2();
+        _parent?.Close2();
         try { action?.Invoke(); } catch { }
     }
 
@@ -745,7 +781,10 @@ internal sealed class MenuPopup : AcrylicPopup
     {
         base.OnMouseUp(e);
         int i = HitIndex(e.Location);
-        if (i >= 0) Run(i);
+        if (i < 0) return;
+        // Rechtsklick startet nie etwas
+        if (e.Button == MouseButtons.Left) Run(i);
+        else if (e.Button == MouseButtons.Right && _items[i].Sub is { Count: > 0 } sub) OpenChild(sub);
     }
 }
 

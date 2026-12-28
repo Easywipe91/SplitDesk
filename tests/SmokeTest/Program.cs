@@ -966,6 +966,33 @@ internal static class SmokeTest
         Check("Rechtsklick-Menü öffnet", Until(() => Popup(150, 150) != IntPtr.Zero, 4));
         Thread.Sleep(500);
         Shot("kontextmenue");
+        // Rechtsklick auf den Programmnamen öffnet ein zweites Menü, statt das Programm zu starten
+        int windows = Process.GetProcessesByName("SmokeTest").Length;
+        var entry = Regex.Matches(LogText(), @"TEST Eintrag=(-?\d+),(-?\d+)").Last();
+        U.SetCursorPos(new System.Drawing.Point(int.Parse(entry.Groups[1].Value), int.Parse(entry.Groups[2].Value)));
+        Thread.Sleep(300);
+        U.Click(right: true);
+        Check("Rechtsklick auf den Programmnamen: zweites Menü", Until(() => Popups(150, 100) == 2, 4));
+        Check("Zweites Menü enthält den Dateispeicherort", Until(() => Regex.IsMatch(LogText(), "TEST Untermenü: .*(Dateispeicherort öffnen|Open file location)"), 3));
+        Thread.Sleep(800);
+        Shot("kontextmenue_zweites");
+        Check("Programm wurde dabei nicht gestartet", Process.GetProcessesByName("SmokeTest").Length == windows);
+        U.Keys(0x1B);
+        Check("Esc schließt nur das zweite Menü", Until(() => Popups(150, 100) == 1, 3));
+        Thread.Sleep(500);
+        Check("Erstes Menü bleibt offen", Popups(150, 100) == 1);
+        U.Click(right: true);
+        Check("Zweites Menü öffnet erneut", Until(() => Popups(150, 100) == 2, 4));
+        U.SetCursorPos(new System.Drawing.Point(W * 3 / 4, H / 3));
+        Thread.Sleep(200);
+        U.Click();
+        Check("Klick daneben schließt beide", Until(() => Popups(150, 100) == 0, 3));
+
+        U.SetCursorPos(Pos("g:smoketest.exe"));
+        Thread.Sleep(300);
+        U.Click(right: true);
+        Check("Rechtsklick-Menü öffnet wieder", Until(() => Popup(150, 150) != IntPtr.Zero, 4));
+        Thread.Sleep(500);
         var menu = U.Rect(Popup(150, 150));
         int pid = MainPid();
         KillWindows();
@@ -1226,7 +1253,9 @@ internal static class SmokeTest
     private static bool BarsVisible() => OwnWindows().Count(IsBar) == 2;
 
     /// <summary>Offenes Menü/Flyout von SplitDesk ab dieser Größe.</summary>
-    private static IntPtr Popup(int minW, int minH) => OwnWindows().FirstOrDefault(h =>
+    private static int Popups(int minW, int minH) => FindPopups(minW, minH).Count();
+    private static IntPtr Popup(int minW, int minH) => FindPopups(minW, minH).FirstOrDefault();
+    private static IEnumerable<IntPtr> FindPopups(int minW, int minH) => OwnWindows().Where(h =>
         !IsBar(h) && U.Title(h).Length == 0 && !U.ClassName(h).StartsWith("Shell_") && U.Rect(h) is var r
         && r.Width >= minW && r.Height >= minH && r.Width < W / 2 && r.Bottom <= H - BarH + 2 && r.X >= 0 && r.Y >= 0);
 
